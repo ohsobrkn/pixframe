@@ -4,7 +4,7 @@
   const stocks = edges.stocks;
   const stock = id => stocks.find(item => item.id === id) || stocks.find(item => item.id === "sim-5207");
   const filmBrand = s => ({movie:"Kodak", kodak:"Kodak", modern:"Fujifilm", chrome:"Fujifilm", fuji:"Fujifilm",
-    phoenix:"HARMAN", lucky:"LUCKY"})[s.simulation.family];
+    phoenix:"Harman", lucky:"LUCKY"})[s.simulation.family];
   function caption(s) {
     return s.name.replace(/^(Kodak|Fujifilm|HARMAN|Lucky) /i,"").replace(/\s*\/\s*/g,"/").toUpperCase();
   }

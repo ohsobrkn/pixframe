@@ -10,6 +10,68 @@ const dir = path.resolve(__dirname, "../.verification");
 const file = pathToFileURL(path.resolve(__dirname,"../index.html")).href;
 const fixture = path.resolve(__dirname,"../assets/kyoto.jpg");
 
+async function verifyMargins(page) {
+  const total=await page.evaluate(async()=>{
+    const photo=await Photos.open(null,"kyoto");
+    const ratios=[...Object.keys(Frame.ratios),"source","fit"];
+    const large={padding:160,line:24,caption:"Test",topLogoSize:150,bottomLogoSize:150,
+      topTextSize:150,bottomTextSize:150,filmBrand:"Apple"};
+    const empty={showFilmLogo:false,showStock:false,showCameraLogo:false,showLens:false,showModel:false};
+    const cases=[{},large,empty,{showStock:false,showFilmLogo:false},{format:"120"},
+      ...Object.keys(Frame.templates).filter(template=>template!=="archive").map(template=>({template}))];
+    let count=0;
+    for(const turns of [0,1]) for(const ratio of ratios) for(const options of cases) {
+      photo.turns=turns;
+      const settings={...Frame.defaults(),ratio,...options};
+      const at=margin=>Frame.layout(photo,{...settings,margin});
+      const start=at(0), step=(start.w-at(100).w)/100;
+      for(let margin=0;margin<=220;margin++) {
+        const l=at(margin);
+        const top=l.cy-l.h/2-l.border, bottom=l.height-l.cy-l.h/2-l.border;
+        if(!(step>0 && l.w>0 && Math.abs(l.w-(start.w-step*margin))<1e-6 &&
+            l.w+2*l.border<=l.unit+1e-6 && top+1e-6>=(l.rows?.topH||0)*l.base &&
+            bottom+1e-6>=(l.rows?.bottomH||0)*l.base)) {
+          throw Error(`Invalid margin: ${JSON.stringify({ratio,turns,options,margin,step,top,bottom})}`);
+        }
+        count++;
+      }
+    }
+    return count;
+  });
+  for(const vertical of [false,true]) {
+    if (vertical) await page.click("#next");
+    const gaps=[];
+    for (const margin of [0,50,100,150,200,220]) {
+      await page.locator('[data-key="margin"]').fill(String(margin));
+      gaps.push(await page.locator("#canvas").evaluate(async canvas=>{
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const {width,height}=canvas;
+        const row=canvas.getContext("2d").getImageData(0,height/2,width,1).data;
+        return row.findIndex(value=>value<50)/4;
+      }));
+    }
+    const step=(gaps[4]-gaps[0])/200;
+    assert.ok(step>0 && gaps.every((x,i)=>Math.abs(x-gaps[0]-Math.min(220,i*50)*step)<1.2),
+      `Unexpected preview margins: ${gaps}`);
+  }
+  await page.click("#prev");
+  await page.click("#reset");
+  console.log(`${total} linear margin layouts and both square preview orientations passed`);
+}
+
+async function verifyFilmBrands(page) {
+  for(const [id,brand] of [["sim-phoenix-ii","Harman"],["sim-c200","LUCKY"],["sim-c400","LUCKY"]]) {
+    await page.selectOption("#stock",id);
+    assert.equal(await page.inputValue("#filmBrand"),"auto");
+    const ids=await page.locator("#filmLogo .variant").evaluateAll(buttons=>buttons.map(b=>b.title));
+    assert.ok(ids.length && ids.every(title=>title.includes(`(${brand}:`) && !title.includes(":print)")));
+    assert.equal(await page.locator("#filmLogo .variant[aria-pressed=true]").count(),1);
+    assert.equal(await page.locator(`#cameraBrand option[value="${brand}"]`).count(),1);
+  }
+  assert.equal(await page.locator('option[value="HARMAN"]').count(),0);
+  await page.click("#reset");
+}
+
 async function verifyFrame(filePath,vertical) {
   const img = sharp(filePath);
   const {width,height} = await img.metadata();
@@ -86,7 +148,10 @@ async function verifyLogoSizing(page,save) {
     }
     const padded=document.createElement("canvas");
     padded.width=600;padded.height=300;
-    padded.getContext("2d").fillRect(40,50,100,100);
+    const ctx=padded.getContext("2d");
+    ctx.fillRect(40,50,100,100);
+    ctx.globalAlpha=0.005;
+    ctx.fillRect(550,270,5,5);
     const custom=padded.toDataURL();
     await Photos.register(custom);
     results.custom=visible({filmCustom:custom});
@@ -231,6 +296,8 @@ async function main() {
     assert.equal(await value("#ratio"),"square");
     assert.equal(await page.textContent("#dimensions"),"6000 × 6000 px");
     await open("stepPaper");
+    await verifyMargins(page);
+    await verifyFilmBrands(page);
     await page.selectOption("#ratio","reference");
     await click('[data-template="exif"]');
     await click('[data-template="archive"]');

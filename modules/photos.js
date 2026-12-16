@@ -6,7 +6,7 @@
     Kodak: ["yellow", "red", "black", "print", "k2016", "film", "redType", "shotColor", "shotBlack", "shotWhite"],
     Fujifilm: ["original", "black", "fuji1934"],
     Minolta: ["wordmark", "lowercase", "blue1981"],
-    HARMAN: ["print"], LUCKY: ["print"], Pentax: ["black", "original"],
+    Harman: [], LUCKY: [], Pentax: ["black", "original"],
     Canon: ["original", "mono"], Nikon: ["original", "mono"], Sony: ["original"],
     Leica: ["original", "mono"], Olympus: ["original", "mono"], Ricoh: ["original", "mono"],
     Hasselblad: ["original"], Sigma: ["original"], Lumix: ["original"], DJI: ["original"],
@@ -41,7 +41,8 @@
     const {data}=ctx.getImageData(0,0,w,h);
     let left=w,top=h,right=-1,bottom=-1;
     for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
-      if (!data[(y*w+x)*4+3]) continue;
+      // Ignore almost transparent specks left outside a scanned logo.
+      if (data[(y*w+x)*4+3]<8) continue;
       left=Math.min(left,x); right=Math.max(right,x);
       top=Math.min(top,y); bottom=Math.max(bottom,y);
     }
@@ -77,15 +78,9 @@
   function logoUrl(brand, variant) {
     const supplied=urls[`${brand}.${variant}`];
     if (supplied) return supplied;
-    if (variant === "print" && ["Kodak","LUCKY","HARMAN"].includes(brand)) {
-      const art = window.FilmEdgeArt;
-      const [box,d] = {
-        Kodak: ["0 -350 2170 400",art.mark["\ue66a"][1]],
-        LUCKY: ["0 -350 2319 400",art.mark["\ue66e"][1]],
-        HARMAN: ["0 0 195 36",art.phoenix.brand[2]],
-      }[brand];
-      const [, ,w,h] = box.split(" ");
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${box}"><path fill-rule="evenodd" d="${d}"/></svg>`;
+    if (brand === "Kodak" && variant === "print") {
+      const d = window.FilmEdgeArt.mark["\ue66a"][1];
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2170" height="400" viewBox="0 -350 2170 400"><path fill-rule="evenodd" d="${d}"/></svg>`;
       return "data:" + "image/svg+xml," + encodeURIComponent(svg);
     }
     if (brand === "Fujifilm" && variant === "black") {

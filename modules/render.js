@@ -31,6 +31,20 @@
     return {header, filmLogo, filmName: s.showFilmLogo && !filmLogo ? brand : "", camLogo, camName, specs,
       details:joinInfo([camName,specs,s.showDate && m.date])};
   }
+  function archiveRows(text,s) {
+    const film=s.topLogoSize/100, camera=s.bottomLogoSize/100;
+    const a=textScale*s.topTextSize/100, b=textScale*s.bottomTextSize/100;
+    const stock=measureLogo(text.filmLogo,film), body=measureLogo(text.camLogo,camera);
+    const stockH=stock?.h || (text.filmName ? 114*film : 0);
+    const headerH=text.header ? 79*a : 0;
+    const afterStock=stockH && headerH ? 36*a : 0;
+    const bodyH=body?.h || 0;
+    const detailsH=text.details ? 79*b : 0, captionH=s.caption ? 66*b : 0;
+    const afterLogo=body && (detailsH || captionH) ? 28*b : 0;
+    const afterDetails=detailsH && captionH ? 24*b : 0;
+    return {stock,body,stockH,headerH,afterStock,bodyH,detailsH,captionH,afterLogo,afterDetails,
+      topH:stockH+afterStock+headerH, bottomH:bodyH+afterLogo+detailsH+afterDetails+captionH};
+  }
   function layout(photo, s) {
     const g = Film.geometry(photo,s), text = info(photo,s);
     const film = filmMode(s), archive = s.template === "archive";
@@ -38,30 +52,36 @@
     const ratio = s.ratio === "source" ? g.width / g.height : ratios[s.ratio];
     // Keep space for the image when a panoramic paper ratio is selected.
     const base = ratio ? Math.min(1,1/ratio) : 1;
-    const margin = (film ? 243 : 240) * s.margin / 100 * base;
+    const margin = (film ? 243 : 240) * base;
     const border = (s.padding + s.line) * base;
-    const topScale = Math.max(text.filmLogo || text.filmName ? s.topLogoSize : 0, text.header ? s.topTextSize : 0)/100;
-    const bottomScale = Math.max(text.camLogo ? s.bottomLogoSize : 0, text.details || s.caption ? s.bottomTextSize : 0)/100;
-    const topMin = archive ? 506 * topScale * base : 0;
-    const bottomMin = archive ? (s.caption ? 620 : 506) * bottomScale * base : 0;
+    const rows = archive ? archiveRows(text,s) : null;
+    const topScale = archive ? Math.max(rows.stockH ? s.topLogoSize : 0, rows.headerH ? s.topTextSize : 0)/100 : 0;
+    const bottomScale = archive ? Math.max(rows.bodyH ? s.bottomLogoSize : 0, text.details || s.caption ? s.bottomTextSize : 0)/100 : 0;
     const footer = (({instant:650,exif:500,palette:480})[s.template] || 0) * base;
+    const top = Math.max(506 * topScale * base, margin);
+    const bottom = Math.max((s.caption ? 620 : 506) * bottomScale * base, margin + footer);
+    const tightTop = archive ? (rows.topH + 40*topScale)*base : 0;
+    const tightBottom = archive ? (rows.bottomH + 40*bottomScale)*base : footer;
     const sourceW = film ? g.w : g.width, sourceH = film ? g.h : g.height;
-    const baseW = unit - 2 * (margin + border);
-    const wantedW = archive && ratio ? baseW * g.w / Math.max(g.w,g.h) : baseW;
-    const wantedH = wantedW * sourceH / sourceW;
-    const reserveTop = Math.max(topMin, margin);
-    const reserveBottom = Math.max(bottomMin, margin + footer);
-    const height = ratio ? unit/ratio : wantedH + 2 * border + reserveTop + reserveBottom;
-    const available = height - 2 * border - reserveTop - reserveBottom;
-    const scale = Math.min(1, Math.max(1, available) / wantedH);
-    const w = wantedW * scale, h = wantedH * scale;
-    const balanced = archive && ratio && (height-h)/2 >= Math.max(reserveTop,reserveBottom)+border;
+    const aspect = sourceW/sourceH;
+    const widthFactor = archive && ratio ? Math.min(1,aspect) : 1;
+    const paperH = ratio ? unit/ratio : Infinity;
+    // Fit the 0% and 100% frames before interpolating so a height limit never freezes the slider.
+    const standardW = Math.min((unit-2*(border+margin))*widthFactor, (paperH-2*border-top-bottom)*aspect);
+    const centered = archive && (paperH-standardW/aspect)/2 >= Math.max(top,bottom)+border;
+    const offset = centered ? 0 : (top-bottom)/2;
+    const tightH = paperH - 2*(border + Math.max(tightTop-offset,tightBottom+offset));
+    const tightW = Math.min((unit-2*border)*widthFactor,tightH*aspect);
+    const interpolate = (tight,standard) => standard + (standard-tight)*(s.margin/100-1);
+    const w = interpolate(tightW,standardW), h = w/aspect;
+    const insetTop = interpolate(tightTop,top), insetBottom = interpolate(tightBottom,bottom);
+    const height = ratio ? paperH : h + 2*border + insetTop + insetBottom;
     const cx = unit/2;
-    const cy = balanced ? height/2 : (height + reserveTop - reserveBottom)/2;
+    const cy = ratio ? height/2 + offset : insetTop + border + h/2;
     const factor = film ? w / g.w : 1;
     const pw = film ? factor * (g.vertical ? g.slotH : g.slotW) : w;
     const ph = film ? factor * (g.vertical ? g.slotW : g.slotH) : h;
-    return {unit,height,w,h,pw,ph,cx,cy,g,text,factor,film,archive,base,border,topScale,bottomScale};
+    return {unit,height,w,h,pw,ph,cx,cy,g,text,factor,film,archive,base,border,rows,topScale,bottomScale};
   }
   function dimensions(photo,s,edge) {
     const l = layout(photo,s);
@@ -159,7 +179,13 @@
     const {img,bounds,tint,w,h}=mark;
     c.save();
     if (white && tint) c.filter = "brightness(0) invert(1)";
-    c.drawImage(img,...bounds,x-w/2,y-h/2,w,h);
+    // A source rectangle can crop viewBox-only SVGs in Chromium. Map the whole
+    // image to its measured bounds and clip any padding in destination space.
+    const [sx,sy,sw,sh]=bounds;
+    c.beginPath();
+    c.rect(x-w/2,y-h/2,w,h);
+    c.clip();
+    c.drawImage(img,x-w/2-sx*w/sw,y-h/2-sy*h/sh,img.naturalWidth*w/sw,img.naturalHeight*h/sh);
     c.restore();
   }
   function labels(c,s,l) {
@@ -173,23 +199,16 @@
     c.translate(center,0);
     c.scale(base,base);
     c.translate(-center,0);
-    const film=s.topLogoSize/100, camera=s.bottomLogoSize/100;
     const a=textScale*s.topTextSize/100, b=textScale*s.bottomTextSize/100;
     if (l.archive) {
-      const ty = top/2 + (top/2 - 210*l.topScale)*s.topY/100;
-      const by = (h/base+bottom)/2 + ((h/base-bottom)/2 - (s.caption ? 290 : 210)*l.bottomScale)*s.bottomY/100;
-      const stock=measureLogo(t.filmLogo,film), body=measureLogo(t.camLogo,camera);
-      // Center the visible rows together, including tall emblems and optional captions.
-      const stockH=stock?.h || (t.filmName ? 114*film : 0);
-      const filmY=ty-(t.header ? (79+36)*a/2 : 0);
+      const {stock,body,stockH,headerH,afterStock,bodyH,detailsH,captionH,afterLogo,afterDetails,topH,bottomH}=l.rows;
+      const ty = top/2 + ((top-topH)/2 - 12*l.topScale)*s.topY/100;
+      const by = (h/base+bottom)/2 + ((h/base-bottom-bottomH)/2 - 12*l.bottomScale)*s.bottomY/100;
+      const filmY=ty-(headerH+afterStock)/2;
       if (stock) logo(c,stock,center,filmY,white);
-      else line(c,t.filmName,center,filmY,114*film,4*film,3400,ink);
-      line(c,t.header,center-7*a,ty+(stockH ? stockH/2+18*a : 0),79*a,16*a,3550,ink,s.font);
-      const bodyH=body?.h || 0;
-      const detailsH=t.details ? 79*b : 0, captionH=s.caption ? 66*b : 0;
-      const afterLogo=body && (detailsH || captionH) ? 28*b : 0;
-      const afterDetails=detailsH && captionH ? 24*b : 0;
-      const start=by-(bodyH+afterLogo+detailsH+afterDetails+captionH)/2;
+      else line(c,t.filmName,center,filmY,stockH,4*s.topLogoSize/100,3400,ink);
+      line(c,t.header,center-7*a,ty+(stockH+afterStock)/2,headerH,16*a,3550,ink,s.font);
+      const start=by-bottomH/2;
       if (body) logo(c,body,center,start+bodyH/2,white);
       const textY=start+bodyH+afterLogo;
       line(c,t.details,center-3*b,textY+detailsH/2,79*b,7.5*b,3550,sub,s.font);
@@ -207,7 +226,7 @@
     } else if (s.template === "exif") {
       const x = t.camLogo?2480:center;
       if (t.camLogo) {
-        logo(c,measureLogo(t.camLogo,camera,true),720,bottom+244,white);
+        logo(c,measureLogo(t.camLogo,s.bottomLogoSize/100,true),720,bottom+244,white);
         c.fillStyle = sub;
         c.fillRect(1260,bottom+130,4,222);
       }

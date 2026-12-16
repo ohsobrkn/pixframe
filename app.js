@@ -218,6 +218,8 @@
     return photo.manual;
   }
   let savedLogos=load("logos",[]);
+  // The former generated mark used a different brand key than the image folder.
+  for (const entry of savedLogos) if (entry.brand==="HARMAN") entry.brand="Harman";
   function currentBrand(top) {
     if (!top) return Frame.activeMeta(current()).brand;
     return settings.filmBrand==="auto" ? Film.filmBrand(Film.stock(settings.stock)) : settings.filmBrand;
@@ -429,6 +431,7 @@
       const apply=button(entry.name,entry.name,async()=>{
         try {
           const saved=structuredClone(entry.settings);
+          if (saved.filmBrand==="HARMAN") saved.filmBrand="Harman";
           // Older presets used a single scale per block.
           for (const side of ["top","bottom"]) {
             const key=side+"Size";

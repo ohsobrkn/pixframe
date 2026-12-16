@@ -40,7 +40,7 @@
 
 **新 Logo 无需单独校准。** 通过品牌文件夹新增、同名替换或在网页里上传，顶部和底部的 100% 都以旧版 Kodak 红色字标 80% 的可见外框面积为准，保持原比例。透明留白会自动排除；不透明的白边或色块会计入面积，建议先裁掉不需要的边缘。特别细长的图形会受版面宽高限制。
 
-`Kodak/kodak.svg` 等源文件会生成多个颜色版本。HARMAN 和 LUCKY 的片边字标由程序生成，没有独立图片文件。要隐藏这些标志或某个颜色版本，请使用根目录下的 `assets/logos/hidden.json`。
+`Kodak/kodak.svg` 等源文件会生成多个颜色版本。Harman 和 LUCKY 的标志只读取 [Harman](assets/logos/Harman) 和 [LUCKY](assets/logos/LUCKY) 中的图片。凤凰和乐凯胶卷的仿真边字独立绘制，不会作为 Logo 选项出现。
 
 **Windows 快捷操作**：双击根目录的 [Update-Logos.cmd](Update-Logos.cmd)，刷新本地页面预览。按回车只保留本地修改；确认文件清单后输入 `y` 并回车，脚本才会提交并推送 Logo 文件和 `assets/packed.js`。需要 Node.js 22+；发布还需要已登录的 Git、有写入权限的 `origin/main` 以及干净的暂存区。脚本不会替你推送已有的其他提交。
 
@@ -64,6 +64,7 @@ git push origin main
 
 ## 编辑与导出
 
+- 「留白」在 0% 至 220% 之间线性调整，100% 为默认构图。0% 时仍保留 Logo、文字和边框所需的空间；固定画布比例与照片不同时，完整显示照片也会留下空白。
 - 「顶部胶片信息」和「相机与镜头」分别提供「标志大小」和「文字大小」，范围 50% 至 150%。胶片档案保留两组独立的垂直位置。载入原先只有「信息大小」的预设时，标志和文字继承原比例。
 - 标志的 100% 以旧版顶部 Kodak 红色字标的 80% 为基准。忽略透明留白后按可见外框面积等比缩放，超长或超高的标志会限制在可用空间内。信息文字的 100% 对应旧版的 60%，胶片边字不变。
 - 边框样式为整批共用。照片的旋转、器材和曝光数据独立。编辑字段会切换为手动模式；可切回 EXIF。应用器材到全部会同步品牌、机身、镜头、焦距、光圈及标志，不同步快门、ISO 和日期。
@@ -74,7 +75,7 @@ git push origin main
 
 ## 标志与来源
 
-- 23 个品牌，42 个内置选项，包括同一标志的颜色变体。部分图形来自 [Copicseal](https://github.com/copicseal/copicseal/tree/next/src/assets/logos) 的相机 SVG、[Simple Icons](https://github.com/simple-icons/simple-icons/blob/13.21.0/icons/kodak.svg) 的 Kodak 路径，以及下述片边字形。标志与商标归各自权利人所有，项目与相应品牌无隶属关系。
+- 23 个品牌，56 个内置选项，包括同一标志的颜色变体。部分图形来自 [Copicseal](https://github.com/copicseal/copicseal/tree/next/src/assets/logos) 的相机 SVG、[Simple Icons](https://github.com/simple-icons/simple-icons/blob/13.21.0/icons/kodak.svg) 的 Kodak 路径，以及下述片边字形。标志与商标归各自权利人所有，项目与相应品牌无隶属关系。
 - 用户提供的标志包括 Minolta 大写、小写和 1981 版，Fujifilm 1934–1960 版，Kodak 2016、Kodak Film、红色字标和 Shot on Kodak Film 的彩色、黑白、白色版。白色版适合深色背景。厂商右侧的外链可查找对应品牌，下载后可用上传按钮添加自定义标志。
 - 源码版 `tools/seeklogo.cjs` 列出八条候选 PNG 地址。安装开发依赖后可用 `npm run logos` 尝试下载到对应品牌文件夹，遇到 403 或 429 即停止，只将通过 PNG 签名检查的文件作为新增选项，不替换现有图形。
 - `film.js`、`modules/film-edge-art.js`、`modules/film-edges.js` 的片边与齿孔源自本机 [film-index-generator](https://github.com/ohsobrkn/film-index-generator) 的仿真版，保留 `modules/LICENSE`。界面参考同项目的暗房主题。
