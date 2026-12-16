@@ -93,8 +93,8 @@
   register("fuji", "premium", "Fujifilm Superia Premium 400", "PREMIUM400", 39, 3);
   register("modern", "fuji-200", "Fujifilm 200", "F200", 96, 14);
   register("modern", "fuji-400", "Fujifilm 400", "F400", 95, 7);
-  register("lucky", "c200", "Lucky C200 乐凯", "C200", 0, 0, "C-41", "C200");
-  register("lucky", "c400", "Lucky C400 乐凯", "400T");
+  register("lucky", "c200", "Lucky C200", "C200", 0, 0, "C-41", "C200");
+  register("lucky", "c400", "Lucky C400", "400T");
 
   function validLabel(text) {
     return !!text.trim() && Array.from(text.toUpperCase()).every(ch => Object.hasOwn(art.label, ch));

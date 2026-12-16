@@ -4,9 +4,27 @@
   const all = selector => Array.from(document.querySelectorAll(selector));
   const stage = $("#stage"), canvas = $("#canvas"), dialog = $("#exportDialog");
   const photos = [];
-  let settings = Frame.defaults(), index = 0, zoom = 100, pan = {x:0,y:0};
+  let {style:settings,film:emptyFilm} = splitSettings(Frame.defaults());
+  let index = 0, zoom = 100, pan = {x:0,y:0};
   let importing = false, exporting = false, pending = 0, toastTimer, graphicTarget;
   const current = () => photos[index];
+  // The editor shares the style, but the renderer and existing presets use flat settings.
+  function splitSettings({format,stock,direction,title,filmBrand,filmVariant,filmCustom,...style}) {
+    return {style,film:{format,stock,direction,title,filmBrand,filmVariant,filmCustom}};
+  }
+  const filmOf = (photo=current()) => photo?.film ?? emptyFilm;
+  const settingsFor = (photo=current()) => ({...settings,...filmOf(photo)});
+  function applySettings(next,photo=current()) {
+    const {style,film}=splitSettings(next);
+    settings=style;
+    Object.assign(filmOf(photo),film);
+  }
+  function appendPhotos(added) {
+    for (const photo of added) {
+      photo.film={...emptyFilm};
+      photos.push(photo);
+    }
+  }
   const pad = (n,digits=2) => String(n).padStart(digits,"0");
   const show = (selector,on) => $(selector).hidden = !on;
   function node(tag, props = {}, ...children) {
@@ -88,8 +106,9 @@
     pending=requestAnimationFrame(()=>{
       if (!current()) return;
       try {
-        Frame.render(canvas,current(),settings,index,Math.min(3200,Math.max(1600,stage.clientHeight*2)));
-        const [w,h]=Frame.dimensions(current(),settings,Number($("#size").value));
+        const s=settingsFor();
+        Frame.render(canvas,current(),s,index,Math.min(3200,Math.max(1600,stage.clientHeight*2)));
+        const [w,h]=Frame.dimensions(current(),s,Number($("#size").value));
         $("#dimensions").textContent=`${w} × ${h} px`;
         stage.classList.toggle("transparent",settings.background==="transparent");
         canvas.hidden=false;
@@ -141,7 +160,7 @@
     if (added.length) {
       if (photos[0]?.demo) photos.length=0;
       const start=photos.length;
-      photos.push(...added);
+      appendPhotos(added);
       selectPhoto(start);
       if (current().mode==="manual" && !current().demo) $("#stepBottom").open=true;
     }
@@ -177,8 +196,9 @@
     }
   }
   function tuningFields() {
-    const item=Film.resolve(settings);
-    const fields=FilmEdges.customFields(item,settings.format==="120");
+    const s=settingsFor();
+    const item=Film.resolve(s);
+    const fields=FilmEdges.customFields(item,s.format==="120");
     const group=$("#tuning");
     group.replaceChildren();
     if (!fields.length) group.append(node("span",{className:"note wide"},"此型号使用通用 120 边字"));
@@ -187,7 +207,7 @@
       const isCheck=f.type==="checkbox";
       const digits={rollNumber:6,keykodeStart:4,emulsion:3}[f.key];
       const format=()=> {
-        const value=Film.resolve(settings).simulation[f.key];
+        const value=Film.resolve(s).simulation[f.key];
         if (isCheck) el.checked=value;
         else el.value=digits?pad(value,digits):value;
       };
@@ -222,26 +242,28 @@
   for (const entry of savedLogos) if (entry.brand==="HARMAN") entry.brand="Harman";
   function currentBrand(top) {
     if (!top) return Frame.activeMeta(current()).brand;
-    return settings.filmBrand==="auto" ? Film.filmBrand(Film.stock(settings.stock)) : settings.filmBrand;
+    const film=filmOf();
+    return film.filmBrand==="auto" ? Film.filmBrand(Film.stock(film.stock)) : film.filmBrand;
   }
   function logoPicker(top) {
     const photo=current();
     if (!top && !photo) return;
     const group=top?$("#filmLogo"):$("#cameraLogo");
-    const auto=Film.filmBrand(Film.stock(settings.stock));
+    const film=filmOf(photo);
+    const auto=Film.filmBrand(Film.stock(film.stock));
     const brand=currentBrand(top);
-    const version=top?settings.filmVariant:photo.variant;
-    const custom=top?settings.filmCustom:photo.custom;
+    const version=top?film.filmVariant:photo.variant;
+    const custom=top?film.filmCustom:photo.custom;
     const list=Photos.logos[brand] || [];
     const select=node("select",{id:top?"filmBrand":"cameraBrand"});
     select.setAttribute("aria-label",top?"胶片厂商":"相机厂商");
     if (top) select.add(new Option(`跟随胶卷 · ${auto}`,"auto"));
     else select.add(new Option(Frame.activeMeta(photo).make && !brand ? Frame.activeMeta(photo).make : "未指定厂商",""));
     for (const name of Object.keys(Photos.logos)) select.add(new Option(name,name));
-    if (brand && !list.length && (!top || settings.filmBrand!=="auto")) select.add(new Option(brand,brand));
-    select.value=top?settings.filmBrand:brand;
+    if (brand && !list.length && (!top || film.filmBrand!=="auto")) select.add(new Option(brand,brand));
+    select.value=top?film.filmBrand:brand;
     select.onchange=()=>{
-      if (top) Object.assign(settings,{filmBrand:select.value,filmVariant:"",filmCustom:""});
+      if (top) Object.assign(film,{filmBrand:select.value,filmVariant:"",filmCustom:""});
       else {
         const meta=editMode(photo);
         meta.brand=select.value;
@@ -258,7 +280,7 @@
     const active=list.some(o=>o.id===version)?version:list[0]?.id;
     for (const item of list) {
       const b=button(`${brand} · ${item.name} (${item.id})`,node("img",{alt:"",src:item.url}),()=>{
-        if (top) {settings.filmVariant=item.id;settings.filmCustom=""}
+        if (top) {film.filmVariant=item.id;film.filmCustom=""}
         else {photo.variant=item.id;photo.custom=""}
         logoPicker(top);draw();
       },"variant");
@@ -272,7 +294,7 @@
       const b=button(entry.name,node("img",{src:entry.url,alt:""}),async()=>{
         const url=entry.url===custom?"":entry.url;
         if (url) await Photos.register(url);
-        if (top) settings.filmCustom=url; else photo.custom=url;
+        if (top) film.filmCustom=url; else photo.custom=url;
         logoPicker(top);draw();
       },"variant");
       pressed(b,custom===entry.url);
@@ -285,7 +307,7 @@
         const next=savedLogos.filter(entry=>entry.brand!==brand || entry.url!==custom);
         if (!store("logos",next)) return;
         savedLogos=next;
-        if (top) settings.filmCustom=""; else photo.custom="";
+        if (top) film.filmCustom=""; else photo.custom="";
         refresh();
       },"subtle");
       del.append("删除自定义标志");
@@ -303,7 +325,7 @@
       const url=await Photos.fileData(file);
       await Photos.register(url);
       if (dest==="camera" && photo) photo.custom=url;
-      if (dest==="film") settings.filmCustom=url;
+      if (dest==="film") filmOf(photo).filmCustom=url;
       if (dest==="background") {settings.customBg=url;settings.background="image"}
       if (brand!==null && !savedLogos.some(entry=>entry.brand===brand && entry.url===url)) {
         const next=[...savedLogos,{brand,name:file.name,url}];
@@ -335,12 +357,12 @@
   function syncSegments() {
     for (const el of all("[data-segment] button")) {
       const key=el.parentElement.dataset.segment;
-      const value=key==="mode"?current()?.mode:key==="scope"?scope:settings[key];
+      const value=key==="mode"?current()?.mode:key==="scope"?scope:filmOf()[key];
       pressed(el,value===el.dataset.value);
     }
   }
   function updateChips() {
-    const item=Film.resolve(settings), sim=item.simulation;
+    const item=Film.resolve(settingsFor()), sim=item.simulation;
     $("#styleChip").textContent=Frame.templates[settings.template];
     $("#filmChip").textContent=item.process;
     $("#topChip").textContent=settings.showFilmLogo ? currentBrand(true) : settings.showStock ? "型号" : "已关闭";
@@ -349,7 +371,7 @@
     $("#keycode").textContent=sim.family==="movie"?`${pad(sim.rollNumber,6)} / ${pad(sim.keykodeStart,4)}`:sim.code;
   }
   function visibleFields() {
-    const s=settings, archive=s.template==="archive", film=Frame.filmMode(s);
+    const s=settingsFor(), archive=s.template==="archive", film=Frame.filmMode(s);
     show("#stepFilm",film);
     show("#stepTop",archive);
     show("#stepBottom",!!current() && !["strip","plain"].includes(s.template));
@@ -377,14 +399,15 @@
     all("[data-color]").forEach(el=>pressed(el,s.paper===el.dataset.color));
   }
   function refresh() {
+    const s=settingsFor();
     all("[data-template]").forEach(el=>pressed(el,el.dataset.template===settings.template));
     for (const el of all("[data-key]")) {
-      const value=settings[el.dataset.key];
+      const value=s[el.dataset.key];
       if (el.type==="checkbox") el.checked=value;
       else el.value=value;
       if (el.type==="range") outputValue(el);
     }
-    $('[data-key="title"]').placeholder=Film.caption(Film.stock(settings.stock));
+    $('[data-key="title"]').placeholder=Film.caption(Film.stock(s.stock));
     tuningFields();
     photoFields();
     logoPicker(true);logoPicker(false);
@@ -412,11 +435,12 @@
       chooseGraphic("background");
       return;
     }
-    settings[key]=el.type==="checkbox"?el.checked:el.type==="range"?Number(el.value):el.value;
+    const film=filmOf(), target=Object.hasOwn(film,key)?film:settings;
+    target[key]=el.type==="checkbox"?el.checked:el.type==="range"?Number(el.value):el.value;
     if (el.type==="range") outputValue(el);
     if (key==="stock") {
-      settings.title="";
-      if (settings.filmBrand==="auto") settings.filmVariant=settings.filmCustom="";
+      film.title="";
+      if (film.filmBrand==="auto") film.filmVariant=film.filmCustom="";
       refresh();
       return;
     }
@@ -430,7 +454,7 @@
     $("#presets").replaceChildren(...presets.map((entry,n)=>{
       const apply=button(entry.name,entry.name,async()=>{
         try {
-          const saved=structuredClone(entry.settings);
+          const photo=current(), saved=structuredClone(entry.settings);
           if (saved.filmBrand==="HARMAN") saved.filmBrand="Harman";
           // Older presets used a single scale per block.
           for (const side of ["top","bottom"]) {
@@ -443,7 +467,7 @@
           const next={...Frame.defaults(),...saved};
           await Promise.all([next.customBg,next.filmCustom].filter(Boolean).map(Photos.register));
           await loadFont(next.font);
-          settings=next;
+          applySettings(next,photo);
           refresh();
         } catch {toast("预设资源读取失败")}
       },"preset truncate");
@@ -458,7 +482,7 @@
     e.preventDefault();
     const name=$("#presetName").value.trim();
     if (!name) return;
-    const copy=structuredClone(settings);
+    const copy=structuredClone(settingsFor());
     if (copy.background!=="image") copy.customBg="";
     const next=[{name,settings:copy},...presets.filter(v=>v.name!==name)];
     if (store("presets",next)) {
@@ -477,7 +501,7 @@
     if (exporting) return;
     const chosen=selection(), format=$("#format");
     const size=Number($("#size").value);
-    const sizes=chosen.map(n=>Frame.dimensions(photos[n],settings,size));
+    const sizes=chosen.map(n=>Frame.dimensions(photos[n],settingsFor(photos[n]),size));
     const dims=new Set(sizes.map(d=>d.join(" × ")));
     const longest=sizes.reduce((max,[w,h])=>Math.max(max,w,h),0);
     format.querySelector('[value="webp"]').disabled=longest>16383;
@@ -529,7 +553,7 @@
         const label=`正在导出 ${i+1} / ${chosen.length}`;
         $("#go").textContent=label;
         await new Promise(r=>requestAnimationFrame(r));
-        let blob=await FrameExport.encode(photo,settings,n,size,type,quality,percent=>{
+        let blob=await FrameExport.encode(photo,settingsFor(photo),n,size,type,quality,percent=>{
           $("#go").textContent=`${label} · ${percent}%`;
         });
         if (type==="jpeg" && $("#writeExif").checked && !photo.demo) {
@@ -627,16 +651,16 @@
       const key=b.parentElement.dataset.segment, value=b.dataset.value;
       if (key==="scope") {scope=value;exportState();return}
       if (key==="mode") current().mode=value;
-      else settings[key]=value;
+      else filmOf()[key]=value;
       refresh();
     });
     $("#resetStock").onclick=()=>{
-      delete settings.tuning[settings.stock];
+      delete settings.tuning[filmOf().stock];
       settings.arrow="auto";
       refresh();
     };
     $("#reset").onclick=()=>{
-      settings=Frame.defaults();magnify(100);refresh();
+      applySettings(Frame.defaults());magnify(100);refresh();
       toast("已重置边框，保留照片和器材信息");
     };
     $("#applyAll").onclick=()=>{
@@ -663,7 +687,7 @@
     theme(load("light",false));
     const [a,b]=await Promise.all([Photos.open(null,"kyoto"),Photos.open(null,"japan"),Photos.init(),
       document.fonts.load("600 78px Mont"),document.fonts.load("600 16px Space")]);
-    photos.push(a,b);
+    appendPhotos([a,b]);
     const groups=new Map();
     for (const item of Film.stocks) {
       const label=Film.filmBrand(item);

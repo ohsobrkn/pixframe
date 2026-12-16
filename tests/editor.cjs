@@ -62,6 +62,11 @@ async function verifyMargins(page) {
 async function verifyFilmBrands(page) {
   for(const [id,brand] of [["sim-phoenix-ii","Harman"],["sim-c200","LUCKY"],["sim-c400","LUCKY"]]) {
     await page.selectOption("#stock",id);
+    if (brand==="LUCKY") {
+      const model=id.slice(4).toUpperCase();
+      assert.equal(await page.textContent("#stock option:checked"),`Lucky ${model}`);
+      assert.equal(await page.getAttribute('[data-key="title"]',"placeholder"),model);
+    }
     assert.equal(await page.inputValue("#filmBrand"),"auto");
     const ids=await page.locator("#filmLogo .variant").evaluateAll(buttons=>buttons.map(b=>b.title));
     assert.ok(ids.length && ids.every(title=>title.includes(`(${brand}:`) && !title.includes(":print)")));
@@ -70,6 +75,81 @@ async function verifyFilmBrands(page) {
   }
   assert.equal(await page.locator('option[value="HARMAN"]').count(),0);
   await page.click("#reset");
+}
+
+async function verifyPhotoFilm(page,save) {
+  const buffer=await fs.readFile(fixture);
+  const file=name=>({name,mimeType:"image/jpeg",buffer});
+  const check=async(format,stock,direction,title="")=>{
+    assert.equal(await page.getAttribute('[data-segment="format"] [aria-pressed="true"]',"data-value"),format);
+    assert.equal(await page.inputValue("#stock"),stock);
+    assert.equal(await page.inputValue('[data-key="direction"]'),direction);
+    assert.equal(await page.inputValue('[data-key="title"]'),title);
+    assert.equal(await page.isVisible("#holeToggle"),format==="135");
+  };
+  const first=()=>check("120","sim-c200","vertical");
+  const second=()=>check("135","sim-5207","horizontal","Roll B");
+  const defaults=()=>check("135","sim-5207","auto");
+  await page.setInputFiles("#files",[file("a.jpg"),file("b.jpg")]);
+  await page.waitForFunction(()=>document.querySelector("#name").textContent==="a.jpg");
+  await page.click('[data-value="120"]');
+  await page.selectOption("#stock","sim-c200");
+  await page.selectOption('[data-key="direction"]',"vertical");
+  await page.click("#stepPaper>summary");
+  await page.selectOption("#ratio","fit");
+  await page.click("#stepPresets>summary");
+  await page.fill("#presetName","Roll A");
+  await page.click("#presetForm button");
+  await page.click("#next");
+  await defaults();
+  assert.equal(await page.inputValue("#ratio"),"fit");
+  await page.selectOption('[data-key="direction"]',"horizontal");
+  await page.fill('[data-key="title"]',"Roll B");
+  await page.click("#filmLogo .variant:nth-child(2)");
+  await page.click("#thumbs .thumb:first-child");
+  await first();
+  assert.equal(await page.textContent("#topChip"),"LUCKY");
+  await page.click("#reset");
+  await defaults();
+  await page.click("#presets .preset");
+  await page.waitForFunction(()=>document.querySelector("#stock").value==="sim-c200");
+  await first();
+  await page.click('#presets button[title="删除预设"]');
+  await page.click("#rotate");
+  await first();
+  await page.click("#rotate");
+  const startExport=async()=>{
+    await page.click("#export");
+    await page.selectOption("#size","1600");
+    await page.selectOption("#format","png");
+  };
+  await startExport();
+  const a=await fs.readFile(await save("film-a.png"));
+  await page.click("#next");
+  await second();
+  assert.equal(await page.getAttribute("#filmLogo .variant:nth-child(2)","aria-pressed"),"true");
+  await startExport();
+  const b=await fs.readFile(await save("film-b.png"));
+  assert.notEqual((await sharp(a).metadata()).height,(await sharp(b).metadata()).height);
+  await startExport();
+  await page.click('[data-value="all"]');
+  assert.match(await page.textContent("#exportInfo"),/多种尺寸/);
+  const zip=unzipSync(await fs.readFile(await save("mixed-film.zip")));
+  assert.ok(a.equals(zip["001-a-frame.png"]) && b.equals(zip["002-b-frame.png"]));
+  await startExport();
+  await page.click('[data-value="pick"]');
+  await page.uncheck('#selected input[value="1"]');
+  await page.check('#selected input[value="0"]');
+  assert.ok(a.equals(await fs.readFile(await save("picked-a.png"))));
+  await page.setInputFiles("#files",file("c.jpg"));
+  await page.waitForFunction(()=>document.querySelector("#name").textContent==="c.jpg");
+  await defaults();
+  await page.click("#thumbs .thumb:first-child");
+  await page.click("#remove");
+  await second();
+  await page.reload();
+  await page.waitForSelector("#canvas");
+  console.log("Individual film settings, preset/reset, append/removal and mixed ZIP/selected PNGs passed");
 }
 
 async function verifyFrame(filePath,vertical) {
@@ -295,6 +375,7 @@ async function main() {
     await page.screenshot({path:path.join(dir,"desktop.png")});
     assert.equal(await value("#ratio"),"square");
     assert.equal(await page.textContent("#dimensions"),"6000 × 6000 px");
+    await verifyPhotoFilm(page,save);
     await open("stepPaper");
     await verifyMargins(page);
     await verifyFilmBrands(page);
