@@ -38,9 +38,20 @@ async function verifyFrame(filePath,vertical) {
   }
   assert.ok(pink>20000,`Missing edge lettering: ${pink}`);
   assert.equal(filmPixel(675,3230)[0]>150,!vertical);
-  const ty=vertical?532:604;
-  assert.ok(sample(1970,ty)[0]>200 && sample(1970,ty)[2]<65);
-  assert.ok(sample(1730,6000-ty-100)[0]<50);
+  function logoBox(yCenter,match) {
+    let left=width,right=0,top=height,bottom=0;
+    for (let y=yCenter-170;y<yCenter+130;y++) for (let x=1548;x<2548;x++) {
+      if (!match(sample(x,y))) continue;
+      left=Math.min(left,x);right=Math.max(right,x);
+      top=Math.min(top,y);bottom=Math.max(bottom,y);
+    }
+    assert.ok(Math.abs((left+right)/2-width/2)<3,"Logo is not centered");
+    return (right-left+1)*(bottom-top+1);
+  }
+  const middle=vertical?597:669;
+  const kodak=logoBox(middle,([r,,b])=>r>200 && b<65);
+  const pentax=logoBox(height-middle,([r])=>r<50);
+  for (const area of [kodak,pentax]) assert.ok(Math.abs(area-56261)<1800,`Unexpected logo area: ${area}`);
   console.log(vertical?"portrait":"landscape",width,height,"8+8 perforations, pink samples:",pink);
 }
 async function verifyLogoSizing(page,save) {
@@ -51,6 +62,42 @@ async function verifyLogoSizing(page,save) {
     Fujifilm:["fuji1934"],Minolta:["wordmark","lowercase","blue1981"]
   })) for (const id of expected) assert.ok(variants[brand].includes(id),`${brand}:${id}`);
   assert.equal(await page.evaluate(()=>Photos.brandName("KONICA MINOLTA")),"Minolta");
+  const boxes=await page.evaluate(async()=>{
+    const photo=await Photos.open(null,"kyoto");
+    const canvas=document.createElement("canvas");
+    const settings={...Frame.defaults(),ratio:"reference",background:"transparent",showStock:false};
+    const tile={x:1448,y:480,width:1200,height:380};
+    const visible=options=>{
+      Frame.render(canvas,photo,{...settings,...options},0,6000,tile);
+      const {width,height}=canvas;
+      const {data}=canvas.getContext("2d").getImageData(0,0,width,height);
+      let left=width,right=-1,top=height,bottom=-1;
+      for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+        if (data[(y*width+x)*4+3]<8) continue;
+        left=Math.min(left,x);right=Math.max(right,x);
+        top=Math.min(top,y);bottom=Math.max(bottom,y);
+      }
+      return [right-left+1,bottom-top+1];
+    };
+    const results={};
+    for (const [brand,items] of Object.entries(Photos.logos)) {
+      for (const item of items) results[item.id]=visible({filmBrand:brand,filmVariant:item.id});
+    }
+    const padded=document.createElement("canvas");
+    padded.width=600;padded.height=300;
+    padded.getContext("2d").fillRect(40,50,100,100);
+    const custom=padded.toDataURL();
+    await Photos.register(custom);
+    results.custom=visible({filmCustom:custom});
+    return results;
+  });
+  const [redW,redH]=boxes["Kodak:redType"];
+  assert.ok(Math.abs(redW-469)<=2 && Math.abs(redH-120)<=2);
+  assert.ok(Math.abs(boxes.custom[0]-boxes.custom[1])<=1,"Transparent padding changed the aspect ratio");
+  for (const [id,[w,h]] of Object.entries(boxes)) {
+    assert.ok(Math.abs(w*h-56261)<2800,`${id}: unexpected visible dimensions ${w} x ${h}`);
+  }
+  console.log(`Matched ${Object.keys(boxes).length} logo areas against Kodak red at ${redW} x ${redH}`);
   await page.selectOption("#filmBrand","Fujifilm");
   await page.click('#filmLogo [title*="1934"]');
   await page.click("#stepBottom>summary");
@@ -84,6 +131,7 @@ async function verifyLogoSizing(page,save) {
     return [runs[0],runs[1],Math.max(...runs.slice(2,-1)),runs.at(-1)];
   }
   const base=await widths("logos-default.png");
+  assert.ok(Math.abs(base[1]-313)<4 && Math.abs(base[3]-316)<4,`Text should match the old 60% setting: ${base}`);
   const scales={topLogoSize:150,topTextSize:65,bottomLogoSize:75,bottomTextSize:135};
   for (const [key,scale] of Object.entries(scales)) {
     await page.locator(`[data-key="${key}"]`).fill(String(scale));

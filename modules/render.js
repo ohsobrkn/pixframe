@@ -144,14 +144,22 @@
     chars.forEach((ch,i)=>{c.fillText(ch,left,base);left+=widths[i]+tracking});
     c.restore();
   }
-  function logo(c,img,x,y,maxW,maxH,white) {
+  // Old Kodak red wordmark at 80%: 120 high with a 1387:355 visible aspect.
+  const logoArea = 120 * 120 * 1387 / 355;
+  const textScale = 0.6;
+  function measureLogo(img,scale,bar=false) {
+    if (!img) return null;
     const {bounds,tint}=Photos.logoStyle(img);
-    const [sx,sy,sw,sh]=bounds || [0,0,img.naturalWidth,img.naturalHeight];
-    const r = Math.min(maxH/sh,maxW/sw);
-    const w = sw*r, h = sh*r;
+    const [,,sw,sh]=bounds;
+    // Equal visible bounding areas, limited only by the space around the mark.
+    const r=Math.min(scale*Math.sqrt(logoArea/(sw*sh)), (bar?1000:3400)/sw, 280*scale/sh);
+    return {img,bounds,tint,w:sw*r,h:sh*r};
+  }
+  function logo(c,mark,x,y,white) {
+    const {img,bounds,tint,w,h}=mark;
     c.save();
     if (white && tint) c.filter = "brightness(0) invert(1)";
-    c.drawImage(img,sx,sy,sw,sh,x-w/2,y-h/2,w,h);
+    c.drawImage(img,...bounds,x-w/2,y-h/2,w,h);
     c.restore();
   }
   function labels(c,s,l) {
@@ -166,20 +174,26 @@
     c.scale(base,base);
     c.translate(-center,0);
     const film=s.topLogoSize/100, camera=s.bottomLogoSize/100;
-    const a=s.topTextSize/100, b=s.bottomTextSize/100;
+    const a=textScale*s.topTextSize/100, b=textScale*s.bottomTextSize/100;
     if (l.archive) {
       const ty = top/2 + (top/2 - 210*l.topScale)*s.topY/100;
-      const by = (h/base+bottom)/2 + ((h/base-bottom)/2 - (s.caption ? 290 : 210)*l.bottomScale)*s.bottomY/100 - (s.caption ? 62*b : 0);
-      const hasHeader = t.filmLogo || t.filmName;
-      // Offset each row by its neighbour's scale so unequal sizes still leave a gap.
-      const filmY=ty-(t.header?59*a:0);
-      if (t.filmLogo) logo(c,t.filmLogo,center,filmY,810*film,150*film,white);
-      else line(c,t.filmName,center,filmY,114*film,4,3400,ink);
-      line(c,t.header,center-7*a,ty+(hasHeader?108*film:0),79*a,16*a,3550,ink,s.font);
-      const detailsY=by+(t.camLogo?79*camera:0);
-      if (t.camLogo) logo(c,t.camLogo,center,by-(t.details?43*b:0),930*camera,134*camera,white);
-      line(c,t.details,center-3*b,detailsY,79*b,7.5*b,3550,sub,s.font);
-      line(c,s.caption,center,t.camLogo?detailsY+122*b:by+(t.details?201:62)*b,66*b,3*b,3500,sub,s.font);
+      const by = (h/base+bottom)/2 + ((h/base-bottom)/2 - (s.caption ? 290 : 210)*l.bottomScale)*s.bottomY/100;
+      const stock=measureLogo(t.filmLogo,film), body=measureLogo(t.camLogo,camera);
+      // Center the visible rows together, including tall emblems and optional captions.
+      const stockH=stock?.h || (t.filmName ? 114*film : 0);
+      const filmY=ty-(t.header ? (79+36)*a/2 : 0);
+      if (stock) logo(c,stock,center,filmY,white);
+      else line(c,t.filmName,center,filmY,114*film,4*film,3400,ink);
+      line(c,t.header,center-7*a,ty+(stockH ? stockH/2+18*a : 0),79*a,16*a,3550,ink,s.font);
+      const bodyH=body?.h || 0;
+      const detailsH=t.details ? 79*b : 0, captionH=s.caption ? 66*b : 0;
+      const afterLogo=body && (detailsH || captionH) ? 28*b : 0;
+      const afterDetails=detailsH && captionH ? 24*b : 0;
+      const start=by-(bodyH+afterLogo+detailsH+afterDetails+captionH)/2;
+      if (body) logo(c,body,center,start+bodyH/2,white);
+      const textY=start+bodyH+afterLogo;
+      line(c,t.details,center-3*b,textY+detailsH/2,79*b,7.5*b,3550,sub,s.font);
+      line(c,s.caption,center,textY+detailsH+afterDetails+captionH/2,66*b,3*b,3500,sub,s.font);
     } else if (s.template === "instant") {
       line(c,s.caption || t.camName || t.header,center,bottom+246,124*b,6*b,3460,ink,s.font);
       line(c,t.specs,center,bottom+425,68*b,5*b,3360,sub,s.font);
@@ -193,7 +207,7 @@
     } else if (s.template === "exif") {
       const x = t.camLogo?2480:center;
       if (t.camLogo) {
-        logo(c,t.camLogo,720,bottom+244,720*camera,220*camera,white);
+        logo(c,measureLogo(t.camLogo,camera,true),720,bottom+244,white);
         c.fillStyle = sub;
         c.fillRect(1260,bottom+130,4,222);
       }

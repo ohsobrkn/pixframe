@@ -31,6 +31,34 @@
   const bounds = {"Kodak:redType":[91,816,1387,355], "Minolta:blue1981":[711,11,2418,2137]};
   const images = new Map();
   const logoStyles = new WeakMap();
+  function visibleBounds(img) {
+    // Measure alpha once, on a bounded canvas even for high-resolution uploads.
+    const canvas=document.createElement("canvas");
+    const vector=img.src.startsWith("data:"+"image/svg+xml");
+    const scale=Math.min(vector ? Infinity : 1,1024/Math.max(img.naturalWidth,img.naturalHeight));
+    const w=canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+    const h=canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+    const ctx=canvas.getContext("2d",{willReadFrequently:true});
+    ctx.drawImage(img,0,0,w,h);
+    const {data}=ctx.getImageData(0,0,w,h);
+    let left=w,top=h,right=-1,bottom=-1;
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+      if (!data[(y*w+x)*4+3]) continue;
+      left=Math.min(left,x); right=Math.max(right,x);
+      top=Math.min(top,y); bottom=Math.max(bottom,y);
+    }
+    if (right<0) return [0,0,img.naturalWidth,img.naturalHeight];
+    const dx=img.naturalWidth/w, dy=img.naturalHeight/h;
+    return [left*dx,top*dy,(right-left+1)*dx,(bottom-top+1)*dy];
+  }
+  function logoStyle(img) {
+    const style=logoStyles.get(img) || {};
+    if (!style.bounds) {
+      style.bounds=visibleBounds(img);
+      logoStyles.set(img,style);
+    }
+    return style;
+  }
   function image(url) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -193,6 +221,5 @@
     if (!images.has(url)) images.set(url, await image(url));
     return images.get(url);
   }
-  window.Photos = {open, release, init, fileData, register, resolveLogo, logos, metadata, brandName,
-    logoStyle:img=>logoStyles.get(img) || {}};
+  window.Photos = {open, release, init, fileData, register, resolveLogo, logos, metadata, brandName, logoStyle};
 })();
