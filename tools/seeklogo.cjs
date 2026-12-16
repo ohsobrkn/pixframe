@@ -16,7 +16,7 @@ async function main() {
   const signature=Buffer.from([137,80,78,71,13,10,26,10]);
   let count=0;
   for (const [brand,id,slug] of sources) {
-    const target=path.join(folder,`${brand}.seeklogo-${id}.png`);
+    const target=path.join(folder,brand,`${brand}.seeklogo-${id}.png`);
     const url=`https://images.seeklogo.com/logo-png/${Math.floor(id/10000)}/1/${slug}-logo-png_seeklogo-${id}.png`;
     try {
       const response=await fetch(url,{signal:AbortSignal.timeout(15000)});
@@ -25,6 +25,7 @@ async function main() {
       if (!data.subarray(0,8).equals(signature) || data.length<64 || data.length>4000000) {
         throw Error("Unexpected PNG response");
       }
+      await fs.mkdir(path.dirname(target),{recursive:true});
       await fs.writeFile(target,data);
       count++;
       console.log(brand,id,data.length);

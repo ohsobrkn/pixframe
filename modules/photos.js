@@ -27,8 +27,6 @@
     k2016:"2016 黄底红标", film:"Kodak Film", redType:"红色字标",
     shotColor:"Shot on Kodak Film 彩色", shotBlack:"Shot on Kodak Film 黑白", shotWhite:"Shot on Kodak Film 白色（深底用）"
   };
-  // Source rectangles exclude transparent padding, keeping the original files intact.
-  const bounds = {"Kodak:redType":[91,816,1387,355], "Minolta:blue1981":[711,11,2418,2137]};
   const images = new Map();
   const logoStyles = new WeakMap();
   function visibleBounds(img) {
@@ -137,13 +135,14 @@
         const {variant}=item;
         const tint=variant==="fuji1934" || (img.naturalWidth>img.naturalHeight*2 &&
           !["film","shotBlack","shotColor","shotWhite","redType","blue1981"].includes(variant));
-        const box = bounds[item.id];
-        logoStyles.set(img,{bounds:box,tint});
-        if (box) {
-          const [x,y,w,h]=box;
+        logoStyles.set(img,{tint});
+        // These previews need trimming, but replacements may have different padding.
+        if (item.id==="Kodak:redType" || item.id==="Minolta:blue1981") {
+          const [x,y,w,h]=logoStyle(img).bounds;
           const view=document.createElement("canvas");
-          view.width=384;
-          view.height=Math.round(view.width*h/w);
+          const scale=384/Math.max(w,h);
+          view.width=Math.max(1,Math.round(w*scale));
+          view.height=Math.max(1,Math.round(h*scale));
           view.getContext("2d").drawImage(img,x,y,w,h,0,0,view.width,view.height);
           item.url=view.toDataURL();
         }

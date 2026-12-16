@@ -5,6 +5,7 @@ const {pathToFileURL} = require("node:url");
 const {chromium} = require("playwright");
 const sharp = require("sharp");
 const {unzipSync} = require("../vendor/fflate.js");
+const syncLogos = require("../tools/sync-logos.cjs");
 const dir = path.resolve(__dirname, "../.verification");
 const file = pathToFileURL(path.resolve(__dirname,"../index.html")).href;
 const fixture = path.resolve(__dirname,"../assets/kyoto.jpg");
@@ -155,6 +156,48 @@ async function verifyLogoSizing(page,save) {
   await page.reload();
   await page.waitForSelector("#canvas");
   console.log("Logo and text widths in exported pixels:",base,"->",changed,"; legacy preset passed");
+}
+async function verifyLogoImports(page,save) {
+  // Use the same padded wordmark as a new brand, a replacement and a browser upload.
+  const temp=await fs.mkdtemp(path.join(dir,"import-"));
+  const assets=path.join(temp,"assets");
+  const wordmark=path.resolve(__dirname,"../assets/logos/Kodak/Kodak.redType.png");
+  for (const brand of ["NewBrand","Minolta"]) await fs.mkdir(path.join(assets,"logos",brand),{recursive:true});
+  for (const photo of ["kyoto.jpg","japan.jpg"]) await fs.copyFile(path.join(__dirname,"../assets",photo),path.join(assets,photo));
+  await fs.copyFile(wordmark,path.join(assets,"logos/NewBrand/红色.png"));
+  await fs.copyFile(wordmark,path.join(assets,"logos/Minolta/Minolta.blue1981.png"));
+  await fs.writeFile(path.join(assets,"logos/hidden.json"),"[]");
+  syncLogos(temp);
+  await page.route("**/assets/packed.js",r=>r.fulfill({path:path.join(assets,"packed.js")}));
+  await page.reload();
+  await page.selectOption("#filmBrand","NewBrand");
+  await page.uncheck('[data-key="showStock"]');
+  await page.click("#stepBottom>summary");
+  await page.uncheck('[data-key="showModel"]');
+  await page.uncheck('[data-key="showLens"]');
+  await page.selectOption("#cameraBrand","Minolta");
+  async function measure(name) {
+    await page.click("#export");
+    await page.selectOption("#size","4096");
+    await page.selectOption("#format","png");
+    const output=await save(name);
+    const sizes=[];
+    for (const top of [0,3590]) {
+      const strip=await sharp(output).extract({left:0,top,width:4096,height:506}).png().toBuffer();
+      const {width,height}=await sharp(strip).trim({threshold:10}).toBuffer({resolveWithObject:true}).then(r=>r.info);
+      sizes.push([width,height]);
+      assert.ok(Math.abs(width-469)<=3 && Math.abs(height-120)<=2,`${name} at ${top}: ${width} x ${height}`);
+    }
+    return sizes;
+  }
+  const bundled=await measure("folder-logos.png");
+  const picker=page.waitForEvent("filechooser");
+  await page.click("#cameraLogo button[title='导入自定义标志']");
+  await (await picker).setFiles(wordmark);
+  await page.waitForSelector('#cameraLogo [title="Kodak.redType.png"][aria-pressed=true]');
+  const uploaded=await measure("uploaded-logos.png");
+  assert.deepEqual(uploaded,bundled);
+  console.log("100% new folder, replacement and uploaded logo dimensions:",bundled[0],bundled[1],uploaded[1]);
 }
 async function main() {
   await fs.mkdir(dir,{recursive:true});
@@ -320,7 +363,7 @@ async function main() {
     const originalCount=await page.locator("#filmLogo .variant").count();
     const picker=page.waitForEvent("filechooser");
     await click("#filmLogo button[title='导入自定义标志']");
-    await (await picker).setFiles(path.resolve(__dirname,"../assets/logos/Canon.svg"));
+    await (await picker).setFiles(path.resolve(__dirname,"../assets/logos/Canon/Canon.svg"));
     await page.waitForSelector('#filmLogo .variant[title="Canon.svg"]');
     await page.reload();
     await page.waitForSelector("#canvas");
@@ -378,6 +421,7 @@ async function main() {
     const wideMeta=await sharp(await save("wide.jpg")).metadata();
     assert.equal(wideMeta.width,Math.round(17000*4096/(4096-480)));
     console.log("Original-size JPEG with EXIF, rotated transparent PNG, tile boundaries and extra-wide JPEG passed");
+    await verifyLogoImports(page,save);
     assert.deepEqual(errors,[]);
     console.log(`${samples} stock/format/frame renders; EXIF/manual, logo, templates, ZIP, presets, viewport and offline checks passed`);
   } finally {

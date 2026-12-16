@@ -27,20 +27,34 @@ async function main() {
   for (const demo of ["kyoto.jpg","japan.jpg"]) {
     fs.copyFileSync(path.join(root,"assets",demo),path.join(temp,"assets",demo));
   }
-  fs.copyFileSync(path.join(root,"assets/logos/Canon.svg"),file("NewBrand.黑色.svg"));
-  fs.copyFileSync(path.join(root,"assets/logos/Minolta.lowercase.png"),file("Kodak.extra.png"));
+  const svg=path.join(root,"assets/logos/Canon/Canon.svg");
+  const png=path.join(root,"assets/logos/Minolta/Minolta.lowercase.png");
+  fs.mkdirSync(file("NewBrand"));
+  fs.mkdirSync(file("Kodak"));
+  fs.copyFileSync(svg,file("NewBrand/黑色.svg"));
+  fs.copyFileSync(svg,file("NewBrand/NewBrand.svg"));
+  fs.copyFileSync(png,file("Kodak/Kodak.extra.png"));
+  fs.copyFileSync(svg,file("Legacy.黑色.svg"));
   fs.writeFileSync(file("hidden.json"),'["Kodak:print"]');
   const added=await load();
   assert.equal(added.brandName("NEWBRAND Camera"),"NewBrand");
-  assert.equal(added.logos.NewBrand[0].name,"黑色");
+  assert.deepEqual(Array.from(added.logos.NewBrand,item=>item.id),["NewBrand:original","NewBrand:黑色"]);
+  assert.equal(added.logos.Legacy[0].id,"Legacy:黑色");
   assert.equal(added.logos.Kodak.length,1);
   assert.equal(added.logos.Kodak[0].id,"Kodak:extra");
-  fs.unlinkSync(file("NewBrand.黑色.svg"));
-  fs.unlinkSync(file("Kodak.extra.png"));
+  fs.copyFileSync(svg,file("Kodak/extra.svg"));
+  assert.throws(()=>syncLogos(temp),/标志名称重复/);
+  fs.unlinkSync(file("Kodak/extra.svg"));
+  fs.copyFileSync(svg,file("NewBrand/Other.brand.svg"));
+  assert.throws(()=>syncLogos(temp),/命名/);
+  fs.unlinkSync(file("NewBrand/Other.brand.svg"));
+  fs.unlinkSync(file("NewBrand/黑色.svg"));
+  fs.unlinkSync(file("NewBrand/NewBrand.svg"));
+  fs.unlinkSync(file("Kodak/Kodak.extra.png"));
   const removed=await load();
   assert.equal(removed.logos.NewBrand,undefined);
   assert.equal(removed.resolveLogo("Kodak","Kodak:extra"),null);
   assert.equal(removed.resolveLogo("Pentax","Pentax:black"),null);
-  console.log("New brands, variants, hidden marks and missing source files passed");
+  console.log("Brand folders, legacy files, variants, conflicts, hidden marks and removal passed");
 }
 main().catch(error=>{console.error(error);process.exitCode=1});

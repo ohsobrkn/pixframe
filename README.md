@@ -27,16 +27,20 @@
 
 **只在当前浏览器使用**：展开「顶部胶片信息」或「相机与镜头」，选厂商，点击右侧上传按钮。选中自定义标志后可点「删除自定义标志」。这些内容存于浏览器本地，不会上传到 GitHub，本地文件和在线站点也不共享。
 
-**让所有人都能使用**：在源码目录管理 [assets/logos](assets/logos)，无需修改 JavaScript。离线使用包不含维护工具，请在 Git 克隆的仓库操作。
+**让所有人都能使用**：在源码的 [assets/logos](assets/logos) 下，每个品牌一个文件夹。文件夹名就是厂商名，新增文件只需用版本名命名，无需修改 JavaScript。离线使用包不含维护工具，请在 Git 克隆的仓库操作。
 
 | 操作 | 示例 |
 | --- | --- |
-| 给已有品牌加版本 | 放入 `Kodak.复古红.png` 或 `Minolta.经典.svg`，厂商名大小写与原文件一致 |
-| 加新品牌 | 放入 `Contax.黑色.svg`，上下两个厂商列表都会出现 Contax |
-| 删除文件版标志 | 移出对应文件，例如 `Minolta.lowercase.png` |
+| 给已有品牌加版本 | 在 [Kodak](assets/logos/Kodak) 文件夹中放入 `复古红.png`，或在 [Minolta](assets/logos/Minolta) 中放入 `经典.svg` |
+| 加新品牌 | 新建 `Contax` 文件夹，放入 `黑色.svg`，更新后上下两个厂商列表都会出现 Contax |
+| 删除文件版标志 | 移出对应文件，例如 `Minolta/Minolta.lowercase.png` |
 | 仅隐藏一个版本 | 悬停缩略图查看括号里的 ID，把 [hidden.json](assets/logos/hidden.json) 改为 `["Kodak:print", "Pentax:black"]`；恢复为 `[]` 即全部显示 |
 
-支持 PNG、SVG、WebP、JPG 和 JPEG。推荐透明底、紧贴图形的图片。文件按 `品牌.版本.扩展名` 命名，品牌和版本可使用中英文、数字、空格、连字符或下划线。请勿使用同名不同扩展名。`kodak.svg` 等源文件会生成多个颜色版本，隐藏单个版本请用 `hidden.json`。
+支持 PNG、SVG、WebP、JPG 和 JPEG。品牌和版本可用中英文、数字、空格、连字符或下划线。只扫描一层品牌目录。`Kodak/复古红.png` 和 `Kodak/Kodak.复古红.png` 对应同一个版本，请勿重复添加。旧版直接放在 `assets/logos` 下的 `品牌.版本.扩展名` 也能读取。
+
+**新 Logo 无需单独校准。** 通过品牌文件夹新增、同名替换或在网页里上传，顶部和底部的 100% 都以旧版 Kodak 红色字标 80% 的可见外框面积为准，保持原比例。透明留白会自动排除；不透明的白边或色块会计入面积，建议先裁掉不需要的边缘。特别细长的图形会受版面宽高限制。
+
+`Kodak/kodak.svg` 等源文件会生成多个颜色版本。HARMAN 和 LUCKY 的片边字标由程序生成，没有独立图片文件。要隐藏这些标志或某个颜色版本，请使用根目录下的 `assets/logos/hidden.json`。
 
 **Windows 快捷操作**：双击根目录的 [Update-Logos.cmd](Update-Logos.cmd)，刷新本地页面预览。按回车只保留本地修改；确认文件清单后输入 `y` 并回车，脚本才会提交并推送 Logo 文件和 `assets/packed.js`。需要 Node.js 22+；发布还需要已登录的 Git、有写入权限的 `origin/main` 以及干净的暂存区。脚本不会替你推送已有的其他提交。
 
@@ -72,7 +76,7 @@ git push origin main
 
 - 23 个品牌，42 个内置选项，包括同一标志的颜色变体。部分图形来自 [Copicseal](https://github.com/copicseal/copicseal/tree/next/src/assets/logos) 的相机 SVG、[Simple Icons](https://github.com/simple-icons/simple-icons/blob/13.21.0/icons/kodak.svg) 的 Kodak 路径，以及下述片边字形。标志与商标归各自权利人所有，项目与相应品牌无隶属关系。
 - 用户提供的标志包括 Minolta 大写、小写和 1981 版，Fujifilm 1934–1960 版，Kodak 2016、Kodak Film、红色字标和 Shot on Kodak Film 的彩色、黑白、白色版。白色版适合深色背景。厂商右侧的外链可查找对应品牌，下载后可用上传按钮添加自定义标志。
-- 源码版 `tools/seeklogo.cjs` 列出八条候选 PNG 地址。安装开发依赖后可用 `npm run logos` 尝试下载，遇到 403 或 429 即停止，只将通过 PNG 签名检查的文件作为新增选项，不替换现有图形。
+- 源码版 `tools/seeklogo.cjs` 列出八条候选 PNG 地址。安装开发依赖后可用 `npm run logos` 尝试下载到对应品牌文件夹，遇到 403 或 429 即停止，只将通过 PNG 签名检查的文件作为新增选项，不替换现有图形。
 - `film.js`、`modules/film-edge-art.js`、`modules/film-edges.js` 的片边与齿孔源自本机 [film-index-generator](https://github.com/ohsobrkn/film-index-generator) 的仿真版，保留 `modules/LICENSE`。界面参考同项目的暗房主题。
 - 本地依赖 exifr、piexifjs、fflate、Lucide、Tailwind CSS；授权文件见 `vendor`。Space Grotesk、Montserrat 的授权文件见 `fonts`。公开版本中的明朝体使用系统衬线字体，不分发商业字体。
 - JPEG 分块编码使用 `jpeg-encoder-wasm` 0.1.2（MIT、IJG），通过 esbuild 将原版 WebAssembly 和浏览器绑定打包为本地脚本。This software is based in part on the work of the Independent JPEG Group.
