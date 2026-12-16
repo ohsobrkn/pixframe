@@ -1,0 +1,22 @@
+{
+  "name": "pixframe-local",
+  "private": true,
+  "scripts": {
+    "build": "node tools/pack.cjs && tailwindcss -i tools/utilities.css -o vendor/utilities.css --minify",
+    "logos": "node tools/seeklogo.cjs",
+    "logos:sync": "node tools/sync-logos.cjs",
+    "offline": "node tools/offline.cjs",
+    "pages": "node tools/offline.cjs --pages",
+    "screenshots": "node tools/screenshots.cjs",
+    "test": "node tests/logos.cjs && node tests/editor.cjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.17",
+    "esbuild": "0.25.12",
+    "jpeg-encoder-wasm": "0.1.2",
+    "lucide": "1.8.0",
+    "playwright": "1.62.1",
+    "sharp": "0.35.6",
+    "tailwindcss": "4.1.17"
+  }
+}

@@ -1,0 +1,3 @@
+@tailwind utilities;
+@source "../index.html";
+@source "../app.js";

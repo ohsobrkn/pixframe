@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#16130f">
+  <meta name="description" content="PixFrame 相片边框：在浏览器本地模拟 135 / 120 胶片边字，添加相机标志与 EXIF 参数，批量导出原图级照片。">
+  <title>PixFrame · 相片边框</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/utilities.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell grid">
+    <aside aria-label="边框设置" class="sidebar flex flex-col">
+      <header class="brand flex items-center">
+        <div class="mark" aria-hidden="true"><i data-icon="Film"></i></div>
+        <h1>相片边框</h1><span class="badge">PixFrame</span>
+        <button class="icon ml-auto" id="theme" title="切换明暗" aria-label="切换明暗"><i data-icon="Sun"></i></button>
+        <button class="icon" id="reset" title="重置边框设置" aria-label="重置边框设置"><i data-icon="RotateCcw"></i></button>
+      </header>
+      <section class="controls overflow-auto" id="controls">
+        <button class="add flex items-center justify-center w-full" data-add><i data-icon="ImagePlus"></i>导入照片</button>
+        <details class="step" open id="stepStyle">
+          <summary><b>01</b>边框样式<small id="styleChip"></small><i data-icon="ChevronDown"></i></summary>
+          <div class="content"><div class="templates grid grid-cols-3" id="templates"></div></div>
+        </details>
+        <details class="step" open id="stepFilm">
+          <summary><b>02</b>胶片与边字<small id="filmChip"></small><i data-icon="ChevronDown"></i></summary>
+          <div class="content">
+            <div class="segments grid grid-cols-2" data-segment="format" aria-label="画幅">
+              <button data-value="135">135 胶片</button><button data-value="120">120 胶片</button>
+            </div>
+            <label>胶卷型号<select id="stock" data-key="stock"></select></label>
+            <div class="grid grid-cols-2 pair">
+              <label>片基方向<select data-key="direction"><option value="auto">自动</option><option value="horizontal">横向</option><option value="vertical">纵向</option></select></label>
+              <label>画面适配<select data-key="crop"><option value="full">完整照片</option><option value="standard" id="standard">裁切至 3:2</option></select></label>
+            </div>
+            <div class="grid grid-cols-2 pair">
+              <label class="toggle"><input type="checkbox" data-key="edges">仿真边字</label>
+              <label class="toggle" id="holeToggle"><input type="checkbox" data-key="holes">齿孔</label>
+            </div>
+            <details class="sub" id="edgeOptions">
+              <summary>边字参数<span class="mono" id="keycode"></span><i data-icon="ChevronDown"></i></summary>
+              <div class="fields">
+                <div class="grid grid-cols-2 pair" id="tuning"></div>
+                <label id="arrowToggle">片边箭头<select data-key="arrow">
+                  <option value="auto">跟随样图 · 仅横片</option><option value="on">显示</option><option value="off">隐藏</option>
+                </select></label>
+                <label class="toggle"><input type="checkbox" data-key="increment">按照片顺序递增帧号</label>
+                <button id="resetStock" class="subtle">恢复该型号默认值</button>
+              </div>
+            </details>
+          </div>
+        </details>
+        <details class="step" id="stepTop" open>
+          <summary><b>03</b>顶部胶片信息<small id="topChip"></small><i data-icon="ChevronDown"></i></summary>
+          <div class="content">
+            <div class="grid grid-cols-2 pair">
+              <label class="toggle"><input type="checkbox" data-key="showFilmLogo">胶片标志</label>
+              <label class="toggle"><input type="checkbox" data-key="showStock">胶片型号</label>
+            </div>
+            <label id="stockText">型号文字<input maxlength="85" data-key="title" type="text"></label>
+            <div id="filmLogo" class="fields"></div>
+            <div id="topSizing" class="fields"></div>
+          </div>
+        </details>
+        <details class="step" id="stepBottom">
+          <summary><b>04</b>相机与镜头<small id="exifChip"></small><i data-icon="ChevronDown"></i></summary>
+          <div class="content">
+            <div class="segments grid grid-cols-2" data-segment="mode" aria-label="信息来源">
+              <button data-value="auto">读取 EXIF</button><button data-value="manual">手动填写</button>
+            </div>
+            <div id="metaStatus" class="note"></div>
+            <div class="grid grid-cols-2 pair" id="visibility">
+              <label class="toggle"><input type="checkbox" data-key="showCameraLogo">相机标志</label>
+              <label class="toggle"><input type="checkbox" data-key="showModel">相机型号</label>
+              <label class="toggle"><input type="checkbox" data-key="showLens">焦距 / 光圈</label>
+              <label class="toggle"><input type="checkbox" data-key="showLensName">镜头型号</label>
+              <label class="toggle"><input type="checkbox" data-key="showExposure">快门 / ISO</label>
+              <label class="toggle"><input type="checkbox" data-key="showDate">拍摄日期</label>
+            </div>
+            <div id="cameraLogo" class="fields"></div>
+            <div id="metaFields" class="grid grid-cols-2 pair"></div>
+            <button id="applyAll"><i data-icon="Copy"></i>应用器材到全部照片</button>
+            <div id="bottomSizing" class="fields"></div>
+          </div>
+        </details>
+        <details class="step" id="stepPaper">
+          <summary><b>05</b>画布与留白<small id="paperChip"></small><i data-icon="ChevronDown"></i></summary>
+          <div class="content">
+            <label>画布比例<select data-key="ratio" id="ratio">
+              <option value="reference">档案原版 · 4096 : 6000</option><option value="fit">紧凑等距</option>
+              <option value="source">与照片相同</option><option value="square" selected>1:1</option>
+              <option>3:4</option><option>4:3</option><option>2:3</option><option>3:2</option>
+              <option>9:16</option><option>16:9</option><option>4:5</option><option>1:1.9</option>
+            </select></label>
+            <label>背景<select data-key="background">
+              <option value="color">纯色</option><option value="gradient">渐变</option>
+              <option value="blur">照片虚化</option><option value="image">自选图片</option><option value="transparent">透明 PNG</option>
+            </select></label>
+            <div class="swatches flex items-center" id="swatches"></div>
+            <label id="tint">渐变终点<input type="color" data-key="tint"></label>
+            <button id="pickBg"><i data-icon="Upload"></i>选择背景图</button>
+            <div id="paperSizing" class="fields"></div>
+            <label id="stroke">描边颜色<input type="color" data-key="lineColor"></label>
+            <div id="typeOptions" class="fields">
+              <div class="grid grid-cols-2 pair">
+                <label>信息字体<select data-key="font"><option value="Mont">Montserrat</option><option value="Space">Space Grotesk</option><option value="Matisse">明朝体</option><option value="Consolas">等宽</option></select></label>
+                <label>文字颜色<select data-key="ink"><option value="auto">自动</option><option value="black">黑色</option><option value="white">白色</option></select></label>
+              </div>
+              <label>题注<input data-key="caption" maxlength="120" type="text"></label>
+            </div>
+          </div>
+        </details>
+        <details class="step" id="stepPresets">
+          <summary><b>06</b>我的预设<small id="presetCount"></small><i data-icon="ChevronDown"></i></summary>
+          <div class="content">
+            <form class="flex pair" id="presetForm">
+              <input required maxlength="30" id="presetName" placeholder="预设名称" aria-label="预设名称">
+              <button type="submit" title="保存当前样式" aria-label="保存当前样式"><i data-icon="BookmarkPlus"></i></button>
+            </form>
+            <div id="presets" class="fields"></div>
+          </div>
+        </details>
+      </section>
+    </aside>
+    <section class="desk grid" aria-label="照片预览">
+      <header class="tools flex items-center">
+        <div class="filename min-w-0"><div class="overline mono" id="previewType">PREVIEW</div><h2 class="truncate" id="name">相片预览</h2></div>
+        <button class="icon mobileAdd" data-add title="导入照片" aria-label="导入照片"><i data-icon="ImagePlus"></i></button>
+        <div class="zoom flex items-center">
+          <button class="icon" id="zoomOut" title="缩小" aria-label="缩小"><i data-icon="Minus"></i></button>
+          <input id="zoom" aria-label="预览缩放" type="range" min="50" max="500" step="5" value="100">
+          <button class="icon" id="zoomIn" title="放大" aria-label="放大"><i data-icon="Plus"></i></button>
+          <button id="fit" title="恢复适合窗口" aria-label="适合窗口">100%</button>
+        </div>
+        <button class="icon" id="rotate" title="顺时针旋转照片" aria-label="顺时针旋转照片"><i data-icon="RotateCw"></i></button>
+        <button class="icon" id="focus" title="观片台" aria-label="观片台"><i data-icon="Expand"></i></button>
+        <button class="primary" id="export" disabled><i data-icon="Download"></i>导出<span>照片</span></button>
+      </header>
+      <div id="stage" class="relative overflow-hidden">
+        <canvas id="canvas" aria-label="边框实时预览" hidden></canvas>
+        <button id="empty" data-add hidden><i data-icon="ImagePlus"></i>选择照片</button>
+        <span id="dimensions" class="mono"></span>
+      </div>
+      <footer class="tray flex items-center">
+        <span class="mono" id="count"></span>
+        <button class="icon" id="prev" title="上一张" aria-label="上一张"><i data-icon="ChevronLeft"></i></button>
+        <div id="thumbs" class="flex overflow-auto"></div>
+        <button class="icon" id="next" title="下一张" aria-label="下一张"><i data-icon="ChevronRight"></i></button>
+        <button class="icon" data-add title="添加照片" aria-label="添加照片"><i data-icon="Plus"></i></button>
+        <button class="icon ml-auto" id="remove" title="移除当前照片" aria-label="移除当前照片"><i data-icon="Trash2"></i></button>
+      </footer>
+    </section>
+  </main>
+  <dialog id="exportDialog" aria-labelledby="exportTitle">
+    <form id="exportForm" class="fields">
+      <div class="flex items-center"><h2 id="exportTitle">导出照片</h2><button type="button" class="icon ml-auto" id="cancel" aria-label="关闭"><i data-icon="X"></i></button></div>
+      <div class="segments grid grid-cols-3" data-segment="scope" aria-label="导出范围">
+        <button type="button" data-value="current">当前照片</button><button type="button" data-value="all">全部照片</button><button type="button" data-value="pick">自选照片</button>
+      </div>
+      <div id="selected" class="grid grid-cols-3 pair overflow-auto" hidden></div>
+      <div class="grid grid-cols-2 pair">
+        <label>格式<select id="format"><option value="jpeg">JPEG</option><option value="png">PNG</option><option value="webp">WebP</option></select></label>
+        <label>输出尺寸<select id="size"><option value="6000">长边 6000 px</option><option value="0">原图级</option><option value="4096">长边 4096 px</option><option value="3000">长边 3000 px</option><option value="2400">长边 2400 px</option><option value="1600">长边 1600 px</option></select></label>
+      </div>
+      <label id="qualityRow"><span class="flex justify-between">质量<output id="qualityText"></output></span><input type="range" id="quality" min="60" max="100" value="95"></label>
+      <label id="writeRow" class="toggle"><input id="writeExif" type="checkbox">写入 EXIF（器材、曝光和日期）</label>
+      <p id="exportInfo" class="mono"></p>
+      <button class="primary" id="go" type="submit"></button>
+    </form>
+  </dialog>
+  <input type="file" id="files" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden>
+  <input type="file" id="graphic" accept="image/jpeg,image/png,image/webp,image/svg+xml" hidden>
+  <div role="status" id="toast" hidden></div>
+  <script src="vendor/exifr.js"></script>
+  <script src="vendor/piexif.js"></script>
+  <script src="vendor/fflate.js"></script>
+  <script src="vendor/jpeg-stream.js"></script>
+  <script src="vendor/icons.js"></script>
+  <script src="assets/packed.js"></script>
+  <script src="modules/film-edge-art.js"></script>
+  <script src="modules/film-edges.js"></script>
+  <script src="modules/photos.js"></script>
+  <script src="modules/jpeg.js"></script>
+  <script src="film.js"></script>
+  <script src="modules/render.js"></script>
+  <script src="modules/export.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
