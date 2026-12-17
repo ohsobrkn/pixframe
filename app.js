@@ -238,19 +238,55 @@
     while (decodedPhotos.length>3) Photos.releaseImage(decodedPhotos.shift());
   }
   function syncThumbs() {
-    for (const el of $("#thumbs").children) pressed(el,Number(el.dataset.photoIndex)===index);
+    for (const el of $("#thumbs").children) {
+      const selected=Number(el.dataset.photoIndex)===index;
+      pressed(el,selected);
+      if (selected) el.setAttribute("aria-haspopup","dialog");
+      else el.removeAttribute("aria-haspopup");
+    }
+  }
+  function revealThumbnail() {
+    $('#thumbs [aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
+  function fitThumbnails() {
+    const tray=$("#thumbs"), width=tray.getBoundingClientRect().width;
+    if (!width) return;
+    // The two 4px end insets together occupy one 8px gap.
+    const columns=Math.max(1,Math.floor(width/280));
+    tray.style.setProperty("--thumb-width",`${width/columns-8}px`);
+    revealThumbnail();
+  }
+  function thumbInfo(photo) {
+    const film=filmOf(photo), stock=Film.stock(film.stock), meta=Frame.activeMeta(photo);
+    const camera=[meta.brand || meta.make,meta.model].filter(Boolean).join(" ");
+    const custom=film.title?.trim();
+    const roll=`${film.format} · ${custom || Film.caption(stock)}`;
+    return {roll,camera:camera || "器材未填写",stock,meta,custom};
+  }
+  function showPhotoInfo(photo) {
+    const {camera,stock,meta,custom}=thumbInfo(photo);
+    const rows=[
+      ["文件名",photo.name],["原图尺寸",`${photo.width} × ${photo.height} px`],
+      ["胶卷",`${filmOf(photo).format} · ${stock.name}`],
+      ["自定义型号",custom],
+      ["相机",camera],["镜头",meta.lens],
+      ["拍摄参数",[meta.focal,meta.aperture,meta.shutter,meta.iso].filter(Boolean).join(" · ")],
+      ["拍摄日期",meta.date]
+    ];
+    $("#photoDetails").replaceChildren(...rows.filter(([,value])=>value).flatMap(([label,value])=>
+      [node("dt",{textContent:label}),node("dd",{textContent:value})]));
+    $("#photoDialog").showModal();
   }
   function updateThumbInfo(photo=current(),orderHint=-1) {
     if (!photo) return;
     const order=orderHint>=0?orderHint:photos.indexOf(photo);
     const el=$("#thumbs").children[order];
     if (!el) return;
-    const stock=Film.stock(photo.film?.stock || emptyFilm.stock);
-    const meta=Frame.activeMeta(photo);
-    const camera=[meta.brand || meta.make,meta.model].filter(Boolean).join(" ");
-    el.querySelector(".thumb-film").textContent=`${photo.film?.format || emptyFilm.format} · ${Film.caption(stock)}`;
-    el.querySelector(".thumb-camera").textContent=camera || "器材未填写";
-    el.title=[photo.name,photo.film?.format || emptyFilm.format,stock.name,camera].filter(Boolean).join(" · ");
+    const {roll,camera}=thumbInfo(photo);
+    el.querySelector(".thumb-film").textContent=roll;
+    el.querySelector(".thumb-camera").textContent=camera;
+    el.title=[photo.name,roll,camera].join("\n");
+    el.setAttribute("aria-label",el.title);
   }
   function renderThumbs() {
     const fragment=document.createDocumentFragment();
@@ -258,16 +294,15 @@
       const img=node("img",{src:photo.thumbnail || photo.url,alt:"",draggable:false});
       img.ondragstart=e=>e.preventDefault();
       img.style.transform=`rotate(${photo.turns*90}deg)`;
-      const stock=Film.stock(photo.film?.stock || emptyFilm.stock).name;
+      const info=icon("Info");
+      const heading=node("span",{className:"thumb-heading"},node("span",{className:"thumb-name",textContent:photo.name}),
+        node("span",{className:"thumb-info",title:"查看照片信息"},info));
       const meta=node("span",{className:"thumb-meta"},
-        node("span",{className:"thumb-name",textContent:photo.name}),
-        node("span",{className:"thumb-film",textContent:`${photo.film?.format || emptyFilm.format} · ${Film.caption(Film.stock(photo.film?.stock || emptyFilm.stock))}`}),
-        node("span",{className:"thumb-camera",textContent:[Frame.activeMeta(photo).brand || Frame.activeMeta(photo).make,Frame.activeMeta(photo).model].filter(Boolean).join(" ") || "器材未填写"}));
+        heading,node("span",{className:"thumb-film"}),node("span",{className:"thumb-camera"}));
       const order=fragment.childElementCount;
-      const el=button(`${photo.name} · ${photo.film?.format || emptyFilm.format} · ${stock}`,
+      const el=button(photo.name,
         node("span",{className:"thumb-content"},img,meta),
-        ()=>selectPhoto(order),"thumb");
-      el.dataset.photoId=photo.id;
+        ()=>order===index ? showPhotoInfo(photo) : selectPhoto(order),"thumb");
       el.dataset.photoIndex=order;
       fragment.append(el);
     }
@@ -290,7 +325,7 @@
     show("#dimensions",photo);
     canvas.hidden=!photo;
     syncThumbs();
-    $("#thumbs").querySelector(`[data-photo-id="${photo?.id}"]`)?.scrollIntoView({block:"nearest",inline:"nearest"});
+    revealThumbnail();
     zoom=100;
     pan={x:0,y:0};
     refresh(false);
@@ -305,7 +340,7 @@
   }
   let selectionVersion=0;
   async function addFiles(list) {
-    if (importing || dialog.open || !list.length) return;
+    if (importing || $("dialog[open]") || !list.length) return;
     importing=true;
     const files=Array.from(list);
     const added=[];
@@ -653,6 +688,7 @@
       return;
     }
     if (key==="font") loadFont(el.value).then(draw).catch(()=>toast("字体加载失败"));
+    if (key==="title") updateThumbInfo();
     visibleFields();updateChips();draw();scheduleAutosave();
   }
 
@@ -846,7 +882,7 @@
     document.ondragover=e=>{
       if (!e.dataTransfer.types.includes("Files") || e.target.closest?.(".variants")) return;
       e.preventDefault();
-      if (!dialog.open && stage.contains(e.target)) stage.classList.add("dropping");
+      if (!$("dialog[open]") && stage.contains(e.target)) stage.classList.add("dropping");
     };
     document.ondragleave=e=>{if (!e.relatedTarget) stage.classList.remove("dropping")};
     document.ondrop=e=>{
@@ -894,8 +930,9 @@
     };
     stage.onlostpointercapture=()=>drag=null;
     new ResizeObserver(fit).observe(stage);
+    new ResizeObserver(fitThumbnails).observe($("#thumbs"));
     document.onkeydown=e=>{
-      if (dialog.open) return;
+      if ($("dialog[open]")) return;
       if (e.target.matches("input,select,textarea")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="z") {
         e.preventDefault();
@@ -935,6 +972,7 @@
         for (const key of ["make","brand","model","lens","focal","aperture"]) copy[key]=meta[key];
         Object.assign(p,{mode:"manual",manual:copy,variant:from.variant,custom:from.custom});
       }
+      photos.forEach((photo,order)=>updateThumbInfo(photo,order));
       refresh();
       toast("已同步器材，保留每张的快门、ISO 和日期");
     };

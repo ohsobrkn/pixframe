@@ -24,8 +24,10 @@
     const medium = settings.format === "120";
     const slotH = medium ? 5600 : 2400;
     const slotW = slotH * (settings.crop === "full" ? aspect : medium ? 1 : 1.5);
-    const pad = medium ? 60 : 50;
-    const band = medium ? 260 : 400;
+    // A 35 mm strip has a 24 mm gate. Each 5.5 mm band leaves 0.68 mm
+    // of black film between the inner perforation edge and the photograph.
+    const pad = medium ? 60 : 100;
+    const band = medium ? 260 : 550;
     const long = slotW + 2 * pad, cross = slotH + 2 * band;
     return {width, height, vertical, medium, slotH, slotW, pad, band, long, cross,
       w:vertical ? cross : long, h:vertical ? long : cross};

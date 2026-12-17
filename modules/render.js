@@ -51,6 +51,29 @@
     return {stock,body,stockH,headerH,afterStock,bodyH,detailsH,captionH,afterLogo,afterDetails,
       topH:stockH+afterStock+headerH, bottomH:bodyH+afterLogo+detailsH+afterDetails+captionH};
   }
+  function footerRows(photo,text,s) {
+    const instant=s.template==="instant";
+    if (!instant && s.template!=="palette" && s.template!=="exif") return null;
+    const mark=instant ? null : measureLogo(text.camLogo,s.bottomLogoSize/100,true);
+    const scale=textScale(s.template)*s.bottomTextSize/100;
+    if (s.template==="palette") {
+      const caption=s.caption.trim() || text.details;
+      const size=67*scale;
+      const swatchY=mark ? mark.h+56 : 0;
+      const swatchH=116;
+      const textY=swatchY+swatchH+48+size/2;
+      const height=caption ? textY+size/2 : swatchY+swatchH;
+      return {mark,caption,size,swatchY,swatchH,textY,height,space:height+144};
+    }
+    const title=instant ? s.caption || text.camName || text.header : text.camName || s.caption;
+    const detail=instant ? text.specs : joinInfo([text.specs,s.showDate && activeMeta(photo).date]);
+    const titleH=title ? (instant ? 124 : 106)*scale : 0;
+    const detailH=detail ? (instant ? 68 : 74)*scale : 0;
+    const textH=titleH+detailH+(title && detail ? 28 : 0);
+    const height=Math.max(mark?.h || 0,textH);
+    const space=instant ? Math.max(360,height+144) : height && Math.max(320,height+112);
+    return {mark,title,detail,titleH,detailH,textH,height,space};
+  }
   function layout(photo, s) {
     const g = Film.geometry(photo,s), text = info(photo,s);
     const film = filmMode(s), archive = s.template === "archive";
@@ -58,40 +81,42 @@
     const ratio = s.ratio === "source" ? g.width / g.height : ratios[s.ratio];
     // Keep space for the image when a panoramic paper ratio is selected.
     const base = ratio ? Math.min(1,1/ratio) : 1;
-    const margin = (film ? 64 : 80) * base;
+    const margin = (archive ? 240 : film ? 64 : 80) * base;
     const border = (s.padding + s.line) * base;
     const rows = archive ? archiveRows(text,s) : null;
+    const footer = footerRows(photo,text,s);
     const topScale = archive ? Math.max(rows.stockH ? s.topLogoSize : 0, rows.headerH ? s.topTextSize : 0)/100 : 0;
     const bottomScale = archive ? Math.max(rows.bodyH ? s.bottomLogoSize : 0, text.details || s.caption ? s.bottomTextSize : 0)/100 : 0;
-    const footer = (({instant:360,exif:320,palette:430})[s.template] || 0) * base;
-    const top = archive
-      ? Math.max((rows.topH+54*topScale)*base,230*topScale*base,margin)
-      : margin;
-    const bottom = archive
-      ? Math.max((rows.bottomH+54*bottomScale)*base,230*bottomScale*base,margin+footer)
-      : margin+footer;
+    const footerH = (footer?.space || 0) * base;
     const tightTop = archive ? (rows.topH + 40*topScale)*base : 0;
-    const tightBottom = archive ? (rows.bottomH + 40*bottomScale)*base : footer;
+    const tightBottom = archive ? (rows.bottomH + 40*bottomScale)*base : footerH;
+    const top = archive ? Math.max(tightTop+96*base,margin) : margin;
+    const bottom = archive ? Math.max(tightBottom+96*base,margin) : margin+footerH;
     const sourceW = film ? g.w : g.width, sourceH = film ? g.h : g.height;
     const aspect = sourceW/sourceH;
     const widthFactor = archive && ratio ? Math.min(1,aspect) : 1;
     const paperH = ratio ? unit/ratio : Infinity;
-    // Fit the 0% and 100% frames before interpolating so a height limit never freezes the slider.
+    // Fit both ends of the fine adjustment before interpolating. Keep the
+    // archive centered unless the larger information block needs more room.
     const standardW = Math.min((unit-2*(border+margin))*widthFactor, (paperH-2*border-top-bottom)*aspect);
-    const centered = archive && (paperH-standardW/aspect)/2 >= Math.max(top,bottom)+border;
-    const offset = centered ? 0 : (top-bottom)/2;
+    const spare = (paperH-standardW/aspect)/2-border;
+    const offset = archive ? Math.max(0,top-spare)-Math.max(0,bottom-spare) : -footerH/2;
     const tightH = paperH - 2*(border + Math.max(tightTop-offset,tightBottom+offset));
-    const tightW = Math.min((unit-2*border)*widthFactor,tightH*aspect);
-    const interpolate = (tight,standard) => standard + (standard-tight)*(s.margin/100-1);
-    const w = interpolate(tightW,standardW), h = w/aspect;
-    const insetTop = interpolate(tightTop,top), insetBottom = interpolate(tightBottom,bottom);
+    const tightW = Math.min(unit-2*border,tightH*aspect);
+    // Beyond 100%, widen the mat independently of how little space was free
+    // at 0%. At 220% the frame is 70% of its standard width on every paper.
+    const fine = Math.min(s.margin,100)/100;
+    const interpolate = (tight,standard) => tight+(standard-tight)*fine;
+    const extra = standardW * .15 * Math.max(0,s.margin-100)/120;
+    const w = interpolate(tightW,standardW)-2*extra, h = w/aspect;
+    const insetTop = interpolate(tightTop,top)+extra, insetBottom = interpolate(tightBottom,bottom)+extra;
     const height = ratio ? paperH : h + 2*border + insetTop + insetBottom;
     const cx = unit/2;
     const cy = ratio ? height/2 + offset : insetTop + border + h/2;
     const factor = film ? w / g.w : 1;
     const pw = film ? factor * (g.vertical ? g.slotH : g.slotW) : w;
     const ph = film ? factor * (g.vertical ? g.slotW : g.slotH) : h;
-    return {unit,height,w,h,pw,ph,cx,cy,g,text,factor,film,archive,base,border,rows,topScale,bottomScale};
+    return {unit,height,w,h,pw,ph,cx,cy,g,text,factor,film,archive,base,border,rows,footer,topScale,bottomScale};
   }
   function dimensions(photo,s,edge) {
     const l = layout(photo,s);
@@ -225,26 +250,35 @@
       const textY=start+bodyH+afterLogo;
       line(c,t.details,center-3*b,textY+detailsH/2,79*b,7.5*b,3550,sub,s.font);
       line(c,s.caption,center,textY+detailsH+afterDetails+captionH/2,66*b,3*b,3500,sub,s.font);
-    } else if (s.template === "instant") {
-      line(c,s.caption || t.camName || t.header,center,bottom+134,124*b,6*b,3460,ink,s.font);
-      line(c,t.specs,center,bottom+258,68*b,5*b,3360,sub,s.font);
-    } else if (s.template === "palette") {
+    }
+    if (!l.footer) return;
+    // Keep the stack together, leaving slightly more paper below than above.
+    const {mark,space,height}=l.footer;
+    const mid=bottom+space/2+Math.max(0,h/base-bottom-space)*.3;
+    if (s.template === "palette") {
       const colors = palette(l.photo);
-      if (t.camLogo) logo(c,measureLogo(t.camLogo,s.bottomLogoSize/100,false,108*s.bottomLogoSize/100),center,bottom+70,white);
+      const {caption,size,swatchY,swatchH,textY}=l.footer;
+      const start=mid-height/2;
+      const span=Math.min(2220,l.w/base*.88), gap=span/74;
+      const step=(span+gap)/colors.length;
+      if (mark) logo(c,mark,center,start+mark.h/2,white);
       colors.forEach((color,i)=>{
         c.fillStyle=color;
-        c.fillRect(center-1110+i*375,bottom+186,345,118);
+        c.fillRect(center-span/2+i*step,start+swatchY,step-gap,swatchH);
       });
-      line(c,s.caption||t.details,center,bottom+374,67*b,3*b,3500,ink,s.font);
-    } else if (s.template === "exif") {
-      const x = t.camLogo?2480:center;
-      if (t.camLogo) {
-        logo(c,measureLogo(t.camLogo,s.bottomLogoSize/100,true),720,bottom+152,white);
-        c.fillStyle = sub;
-        c.fillRect(1260,bottom+70,4,166);
+      line(c,caption,center,start+textY,size,3*b,Math.min(3500,l.w/base),ink,s.font);
+    } else {
+      const {title,detail,titleH,detailH,textH}=l.footer;
+      const instant=s.template==="instant";
+      const split=mark && textH;
+      const x=split ? 2480 : center;
+      if (mark) logo(c,mark,split ? 720 : center,mid,white);
+      if (split) {
+        c.fillStyle=sub;
+        c.fillRect(1260,mid-83,4,166);
       }
-      line(c,t.camName || s.caption,x,bottom+104,106*b,3*b,2240,ink,s.font);
-      line(c,joinInfo([t.specs,s.showDate && activeMeta(l.photo).date]),x,bottom+222,74*b,2*b,2220,sub,s.font);
+      line(c,title,x,mid-(textH-titleH)/2,titleH,(instant?6:3)*b,split?2240:3460,ink,s.font);
+      line(c,detail,x,mid+(textH-detailH)/2,detailH,(instant?5:2)*b,split?2220:3360,sub,s.font);
     }
   }
   function render(canvas,photo,s,index=0,edge=2000,tile=null) {

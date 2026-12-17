@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#16130f">
   <meta name="description" content="PixFrame 相片边框：在浏览器本地模拟 135 / 120 胶片边字，添加相机标志与 EXIF 参数，批量导出原图级照片。">
   <title>PixFrame · 相片边框</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg">
   <link rel="stylesheet" href="vendor/utilities.css">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -159,6 +159,13 @@
       </footer>
     </section>
   </main>
+  <dialog id="photoDialog" aria-labelledby="photoTitle">
+    <form method="dialog" class="flex items-center">
+      <h2 id="photoTitle">照片信息</h2>
+      <button class="icon ml-auto" aria-label="关闭" title="关闭"><i data-icon="X"></i></button>
+    </form>
+    <dl id="photoDetails"></dl>
+  </dialog>
   <dialog id="exportDialog" aria-labelledby="exportTitle">
     <form id="exportForm" class="fields">
       <div class="flex items-center"><h2 id="exportTitle">导出照片</h2><button type="button" class="icon ml-auto" id="cancel" aria-label="关闭"><i data-icon="X"></i></button></div>
