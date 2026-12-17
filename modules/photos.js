@@ -66,6 +66,31 @@
       img.src = url;
     });
   }
+  async function activate(photo) {
+    if (!photo.img?.naturalWidth) photo.img=await image(photo.url);
+    photo.width ||= photo.img.naturalWidth;
+    photo.height ||= photo.img.naturalHeight;
+    return photo;
+  }
+  function releaseImage(photo) {
+    if (!photo?.img) return;
+    photo.img.onload=null;
+    photo.img.onerror=null;
+    photo.img.removeAttribute("src");
+    photo.img=null;
+  }
+  function thumbnail(photo) {
+    if (photo.thumbnail || !photo.img?.naturalWidth) return photo.thumbnail;
+    const canvas=document.createElement("canvas");
+    canvas.width=144;
+    canvas.height=96;
+    const scale=Math.min(canvas.width/photo.img.naturalWidth,canvas.height/photo.img.naturalHeight);
+    const width=photo.img.naturalWidth*scale, height=photo.img.naturalHeight*scale;
+    canvas.getContext("2d").drawImage(photo.img,(canvas.width-width)/2,(canvas.height-height)/2,width,height);
+    photo.thumbnail=canvas.toDataURL("image/webp",.68);
+    canvas.width=canvas.height=1;
+    return photo.thumbnail;
+  }
   function brandName(make, model = "") {
     const raw = `${make || ""} ${model || ""}`.trim();
     if (/pentax/i.test(raw)) return "Pentax";
@@ -184,7 +209,8 @@
         }
       }
       return {
-        img, url, demo, name: demo ? (demo === "kyoto" ? "京都街景.jpg" : "暮色山城.jpg") : file.name,
+        img, url, source:demo ? null : file, mediaId:"", demo, name: demo ? (demo === "kyoto" ? "京都街景.jpg" : "暮色山城.jpg") : file.name,
+        width:img.naturalWidth,height:img.naturalHeight,
         exif: meta, manual: {...meta}, mode: demo || !Object.values(meta).some(Boolean) ? "manual" : "auto",
         variant: "", custom: "", turns: 0, issue,
       };
@@ -193,7 +219,12 @@
       throw e;
     }
   }
+  function restore(file,record) {
+    const url=record.demo ? urls[record.demo] : URL.createObjectURL(file);
+    return {...record,img:null,url,source:record.demo ? null : file};
+  }
   function release(photo) {
+    releaseImage(photo);
     if (!photo.demo) URL.revokeObjectURL(photo.url);
   }
   function fileData(file) {
@@ -215,5 +246,5 @@
     if (!images.has(url)) images.set(url, await image(url));
     return images.get(url);
   }
-  window.Photos = {open, release, init, fileData, register, resolveLogo, logos, metadata, brandName, logoStyle};
+  window.Photos = {open, restore, activate, releaseImage, thumbnail, release, init, fileData, register, resolveLogo, logos, metadata, brandName, logoStyle};
 })();

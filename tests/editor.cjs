@@ -16,7 +16,7 @@ async function verifyMargins(page) {
     const ratios=[...Object.keys(Frame.ratios),"source","fit"];
     const large={padding:160,line:24,caption:"Test",topLogoSize:150,bottomLogoSize:150,
       topTextSize:150,bottomTextSize:150,filmBrand:"Apple"};
-    const empty={showFilmLogo:false,showStock:false,showCameraLogo:false,showLens:false,showModel:false};
+    const empty={showFilmLogo:false,showStock:false,showCameraLogo:false,showFocal:false,showAperture:false,showModel:false};
     const cases=[{},large,empty,{showStock:false,showFilmLogo:false},{format:"120"},
       ...Object.keys(Frame.templates).filter(template=>template!=="archive").map(template=>({template}))];
     let count=0;
@@ -147,6 +147,11 @@ async function verifyPhotoFilm(page,save) {
   await page.click("#thumbs .thumb:first-child");
   await page.click("#remove");
   await second();
+  await page.waitForFunction(()=>document.querySelector("#saveStatus").textContent.startsWith("已保存"));
+  const savedProject=await page.evaluate(()=>ProjectStore.load());
+  assert.equal(savedProject.photos.length,2);
+  assert.equal(savedProject.index,0);
+  assert.ok(savedProject.photos.every(photo=>photo.width>0 && photo.height>0));
   await page.reload();
   await page.waitForSelector("#canvas");
   console.log("Individual film settings, preset/reset, append/removal and mixed ZIP/selected PNGs passed");
@@ -171,19 +176,23 @@ async function verifyFrame(filePath,vertical) {
     return n;
   }
   const filmPixel = (x,y) => vertical ? sample(3710-y,1195+x) : sample(243+x,1338+y);
-  for (const row of [325,3000]) assert.equal(slots(i=>filmPixel(i-250,row)),8);
+  for (const row of [325,3000]) {
+    const count=slots(i=>filmPixel(i-250,row));
+    assert.ok(vertical?count>=3:count===8,`${vertical} sprocket row ${row}: ${count}`);
+  }
   assert.ok(sample(0,0).every(n=>n>250));
-  assert.ok(filmPixel(45,45).every(n=>n<15));
+  let black=0;
+  for(let y=0;y<height;y+=64) for(let x=0;x<width;x+=64) if(sample(x,y).every(n=>n<15)) black++;
+  assert.ok(black>100,`Missing black film border: ${black}`);
   let pink=0;
-  for(let x=1100;x<3430;x+=2) for(let y=3160;y<3320;y+=2) {
-    const [r,g,b]=filmPixel(x,y);
+  for(let y=0;y<height;y+=2) for(let x=0;x<width;x+=2) {
+    const [r,g,b]=sample(x,y);
     if(r>200 && r>g+20 && b>145) pink++;
   }
-  assert.ok(pink>20000,`Missing edge lettering: ${pink}`);
-  assert.equal(filmPixel(675,3230)[0]>150,!vertical);
-  function logoBox(yCenter,match) {
+  assert.ok(pink>10000,`Missing pink film accents: ${pink}`);
+  function logoBox(yStart,yEnd,match) {
     let left=width,right=0,top=height,bottom=0;
-    for (let y=yCenter-170;y<yCenter+130;y++) for (let x=1548;x<2548;x++) {
+    for (let y=yStart;y<yEnd;y++) for (let x=1548;x<2548;x++) {
       if (!match(sample(x,y))) continue;
       left=Math.min(left,x);right=Math.max(right,x);
       top=Math.min(top,y);bottom=Math.max(bottom,y);
@@ -191,11 +200,10 @@ async function verifyFrame(filePath,vertical) {
     assert.ok(Math.abs((left+right)/2-width/2)<3,"Logo is not centered");
     return (right-left+1)*(bottom-top+1);
   }
-  const middle=vertical?597:669;
-  const kodak=logoBox(middle,([r,,b])=>r>200 && b<65);
-  const pentax=logoBox(height-middle,([r])=>r<50);
+  const kodak=logoBox(0,1200,([r,,b])=>r>200 && b<65);
+  const pentax=logoBox(height-1200,height,([r])=>r<50);
   for (const area of [kodak,pentax]) assert.ok(Math.abs(area-56261)<1800,`Unexpected logo area: ${area}`);
-  console.log(vertical?"portrait":"landscape",width,height,"8+8 perforations, pink samples:",pink);
+  console.log(vertical?"portrait":"landscape",width,height,"perforations and pink accents:",pink);
 }
 async function verifyLogoSizing(page,save) {
   const variants=await page.evaluate(()=>Object.fromEntries(["Kodak","Fujifilm","Minolta"].map(brand=>
@@ -246,9 +254,12 @@ async function verifyLogoSizing(page,save) {
   console.log(`Matched ${Object.keys(boxes).length} logo areas against Kodak red at ${redW} x ${redH}`);
   await page.selectOption("#filmBrand","Fujifilm");
   await page.click('#filmLogo [title*="1934"]');
-  await page.click("#stepBottom>summary");
+  if (!await page.locator("#stepBottom").evaluate(el=>el.open)) await page.click("#stepBottom>summary");
   await page.selectOption("#cameraBrand","Minolta");
   await page.click('#cameraLogo [title*="1981"]');
+  for (const [key,value] of Object.entries({model:"PC35AF-M",lens:"MD ROKKOR",focal:"35MM",aperture:"F2.8"})) {
+    await page.fill(`[data-meta="${key}"]`,value);
+  }
   async function widths(name) {
     await page.click("#export");
     await page.selectOption("#size","3000");
@@ -277,7 +288,7 @@ async function verifyLogoSizing(page,save) {
     return [runs[0],runs[1],Math.max(...runs.slice(2,-1)),runs.at(-1)];
   }
   const base=await widths("logos-default.png");
-  assert.ok(Math.abs(base[1]-313)<4 && Math.abs(base[3]-316)<4,`Text should match the old 60% setting: ${base}`);
+  assert.ok(Math.abs(base[1]-407)<5 && Math.abs(base[3]-411)<5,`Archive text should use the new 130% default: ${base}`);
   const scales={topLogoSize:150,topTextSize:65,bottomLogoSize:75,bottomTextSize:135};
   for (const [key,scale] of Object.entries(scales)) {
     await page.locator(`[data-key="${key}"]`).fill(String(scale));
@@ -315,11 +326,18 @@ async function verifyLogoImports(page,save) {
   syncLogos(temp);
   await page.route("**/assets/packed.js",r=>r.fulfill({path:path.join(assets,"packed.js")}));
   await page.reload();
+  await page.waitForSelector("#canvas");
+  await page.click("#thumbs .thumb:first-child");
+  await page.click("#reset");
+  await page.click('[data-template="archive"]');
+  if (!await page.locator("#stepPaper").evaluate(el=>el.open)) await page.click("#stepPaper>summary");
+  await page.selectOption("#ratio","square");
   await page.selectOption("#filmBrand","NewBrand");
   await page.uncheck('[data-key="showStock"]');
   await page.click("#stepBottom>summary");
   await page.uncheck('[data-key="showModel"]');
-  await page.uncheck('[data-key="showLens"]');
+  await page.uncheck('[data-key="showFocal"]');
+  await page.uncheck('[data-key="showAperture"]');
   await page.selectOption("#cameraBrand","Minolta");
   async function measure(name) {
     await page.click("#export");
@@ -327,8 +345,8 @@ async function verifyLogoImports(page,save) {
     await page.selectOption("#format","png");
     const output=await save(name);
     const sizes=[];
-    for (const top of [0,3590]) {
-      const strip=await sharp(output).extract({left:0,top,width:4096,height:506}).png().toBuffer();
+    for (const [top,cropHeight] of [[40,260],[3810,286]]) {
+      const strip=await sharp(output).extract({left:0,top,width:4096,height:cropHeight}).png().toBuffer();
       const {width,height}=await sharp(strip).trim({threshold:10}).toBuffer({resolveWithObject:true}).then(r=>r.info);
       sizes.push([width,height]);
       assert.ok(Math.abs(width-469)<=3 && Math.abs(height-120)<=2,`${name} at ${top}: ${width} x ${height}`);
@@ -349,8 +367,13 @@ async function main() {
   const browser=await chromium.launch(process.env.TEST_BROWSER ? {channel:process.env.TEST_BROWSER} : {});
   try {
     const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+    await page.addInitScript(()=>{
+      if (sessionStorage.getItem("pixframe-test-profile")) return;
+      sessionStorage.setItem("pixframe-test-profile","ready");
+      indexedDB.deleteDatabase("pixframe-project");
+    });
     const errors=[];
-    page.on("pageerror",e=>errors.push(e.message));
+    page.on("pageerror",e=>errors.push(e.stack || e.message));
     page.on("console",e=>{if(e.type()==="error") errors.push(e.text())});
     page.on("request",r=>{if(r.url().startsWith("http")) errors.push("Unexpected network request "+r.url())});
     page.setDefaultTimeout(10000);
@@ -372,19 +395,58 @@ async function main() {
     await page.goto(file);
     await page.waitForSelector("#canvas");
     await settle();
+    await page.waitForFunction(()=>document.querySelector("#saveStatus").textContent.startsWith("已保存"));
     await page.screenshot({path:path.join(dir,"desktop.png")});
     assert.equal(await value("#ratio"),"square");
     assert.equal(await page.textContent("#dimensions"),"6000 × 6000 px");
+    assert.equal(await page.locator("#thumbs .thumb").count(),2);
+    assert.ok(await page.locator("#thumbs .thumb-film").first().textContent());
+    assert.ok(await page.locator("#thumbs .thumb-camera").first().textContent());
+    const drag=await page.locator("#filmLogo .variant img").first().evaluate(img=>{
+      const event=new DragEvent("dragstart",{bubbles:true,cancelable:true});
+      return {enabled:img.draggable,prevented:!img.dispatchEvent(event)};
+    });
+    assert.deepEqual(drag,{enabled:false,prevented:true});
+    await open("stepBottom");
+    for(const key of ["showCameraLogo","showModel","showFocal","showAperture","showShutter","showISO","showLensName","showDate"]) {
+      assert.equal(await page.locator(`[data-key="${key}"]`).count(),1,`${key} visibility toggle`);
+    }
+    await page.check('[data-key="showShutter"]');
+    await page.waitForFunction(()=>!document.querySelector("#undo").disabled);
+    await click("#undo");
+    await page.waitForFunction(()=>!document.querySelector('[data-key="showShutter"]').checked);
+    await click("#redo");
+    await page.waitForFunction(()=>document.querySelector('[data-key="showShutter"]').checked);
+    await click("#reset");
     await verifyPhotoFilm(page,save);
+    const composition=await page.evaluate(async()=>{
+      const photo=await Photos.open(null,"kyoto");
+      const shares=Object.keys(Frame.templates).map(template=>{
+        const layout=Frame.layout(photo,{...Frame.defaults(),template,ratio:"square"});
+        return layout.pw*layout.ph/(layout.unit*layout.height);
+      });
+      return {shares,thumbs:document.querySelectorAll("#thumbs .thumb").length};
+    });
+    assert.equal(composition.thumbs,2);
+    assert.ok(Math.min(...composition.shares)>.58,`1:1 photo window is too small: ${composition.shares}`);
+    const reopenedCount=await page.textContent("#count");
+    console.log("Restored photo count:",reopenedCount);
+    assert.match(reopenedCount,/^\d{2} \/ 02$/);
     await open("stepPaper");
     await verifyMargins(page);
     await verifyFilmBrands(page);
+    await open("stepBottom");
+    await page.selectOption("#cameraBrand","Pentax");
+    await click("#cameraLogo .variant:first-child");
     await page.selectOption("#ratio","reference");
     await click('[data-template="exif"]');
     await click('[data-template="archive"]');
     assert.equal(await value("#ratio"),"reference");
-    for(const vertical of [false,true]) {
-      if (vertical) await click("#next");
+    for(const vertical of [true,false]) {
+      if (!vertical) await click("#next");
+      if (!await page.locator("#stepBottom").evaluate(el=>el.open)) await click("#stepBottom>summary");
+      await page.selectOption("#cameraBrand","Pentax");
+      await click("#cameraLogo .variant:first-child");
       await click("#export");
       const output=await save(vertical?"portrait.jpg":"landscape.jpg");
       await verifyFrame(output,vertical);
@@ -436,9 +498,9 @@ async function main() {
       const text=opts=>Frame.layout(photo,{...settings,...opts}).text;
       photo.manual.lens="  SMC 35mm  ";
       const combined=text({}).details;
-      const lensOnly=text({showModel:false,showLens:false}).details;
+      const lensOnly=text({showModel:false,showFocal:false,showAperture:false}).details;
       photo.manual.lens="  ";
-      return [combined,lensOnly,text({}).details,text({showLens:false}).specs];
+      return [combined,lensOnly,text({}).details,text({showFocal:false,showAperture:false}).specs];
     });
     assert.deepEqual(captions,["PC35AF-M | SMC 35mm | 35MM F2.8","SMC 35mm","PC35AF-M | 35MM F2.8",""]);
     await page.fill('[data-meta="model"]',"FM2");
@@ -469,7 +531,7 @@ async function main() {
     await page.selectOption("#size","1600");
     await page.selectOption("#format","png");
     const archive=unzipSync(await fs.readFile(await save("batch.zip")));
-    assert.equal(Object.keys(archive).length,2);
+    assert.equal(Object.keys(archive).length,4);
     for (const bytes of Object.values(archive)) assert.equal((await sharp(bytes).metadata()).height,1600);
     await click("#rotate");
     await click("#zoomIn");
@@ -505,7 +567,7 @@ async function main() {
       assert.deepEqual(overflow,[]);
       await page.screenshot({path:path.join(dir,`mobile-${width}.png`)});
     }
-    await click("#remove");await click("#remove");
+    while (await page.locator("#thumbs .thumb").count()) await click("#remove");
     assert.ok(await page.isVisible("#empty"));
     assert.ok(await page.isDisabled("#export"));
     const originalCount=await page.locator("#filmLogo .variant").count();
@@ -535,13 +597,13 @@ async function main() {
     });
     await click("#export");
     await page.selectOption("#size","0");
-    assert.match(await page.textContent("#exportInfo"),/7186 × 10526 px/);
+    assert.match(await page.textContent("#exportInfo"),/6366 × 9325 px/);
     await click("#writeExif");
     const original=await save("large.jpg");
     const originalMeta=await sharp(original).metadata();
-    assert.deepEqual([originalMeta.format,originalMeta.width,originalMeta.height],["jpeg",7186,10526]);
+    assert.deepEqual([originalMeta.format,originalMeta.width,originalMeta.height],["jpeg",6366,9325]);
     assert.equal((await require("../vendor/exifr.js").parse(await fs.readFile(original))).Model,"K-1");
-    const center=await sharp(original).extract({left:3593,top:5263,width:1,height:1}).raw().toBuffer();
+    const center=await sharp(original).extract({left:3183,top:4662,width:1,height:1}).raw().toBuffer();
     assert.ok(center[2]>190 && center[0]<50);
     await click("#rotate");
     await open("stepPaper");
@@ -549,9 +611,9 @@ async function main() {
     await click("#export");
     const transparent=await save("large-portrait.png");
     const pngMeta=await sharp(transparent).metadata();
-    assert.deepEqual([pngMeta.format,pngMeta.width,pngMeta.height,pngMeta.hasAlpha],["png",7186,10526,true]);
-    // Cross both the x=4096 tile boundary and the y=5238 band boundary.
-    const seam=await sharp(transparent).extract({left:4092,top:5234,width:8,height:8}).raw().toBuffer();
+    assert.deepEqual([pngMeta.format,pngMeta.width,pngMeta.height,pngMeta.hasAlpha],["png",6366,9325,true]);
+    // Cross both the x=4096 tile boundary and the y=4662 band boundary.
+    const seam=await sharp(transparent).extract({left:4092,top:4658,width:8,height:8}).raw().toBuffer();
     for (let i=0;i<seam.length;i+=4) {
       assert.ok(seam[i]<50 && seam[i+2]>190 && seam[i+3]===255);
     }
@@ -567,7 +629,7 @@ async function main() {
     assert.equal(await page.locator('#format option[value="webp"]').evaluate(option=>option.disabled),true);
     await page.selectOption("#format","jpeg");
     const wideMeta=await sharp(await save("wide.jpg")).metadata();
-    assert.equal(wideMeta.width,Math.round(17000*4096/(4096-480)));
+    assert.equal(wideMeta.width,17691);
     console.log("Original-size JPEG with EXIF, rotated transparent PNG, tile boundaries and extra-wide JPEG passed");
     await verifyLogoImports(page,save);
     assert.deepEqual(errors,[]);

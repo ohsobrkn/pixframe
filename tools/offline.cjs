@@ -9,7 +9,7 @@ const names = [
   "index.html","styles.css","film.js","app.js","README.md","assets/packed.js",
   "fonts/space.woff2","fonts/montserrat.woff2",
   "fonts/space-LICENSE","fonts/montserrat-LICENSE",
-  "modules/LICENSE","modules/film-edge-art.js","modules/film-edges.js","modules/photos.js",
+  "modules/LICENSE","modules/film-edge-art.js","modules/film-edges.js","modules/photos.js","modules/project-store.js",
   "modules/jpeg.js","modules/render.js","modules/export.js",
   "vendor/exifr.js","vendor/piexif.js","vendor/fflate.js","vendor/jpeg-stream.js",
   "vendor/icons.js","vendor/utilities.css",

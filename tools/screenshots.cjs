@@ -47,7 +47,7 @@ async function capture() {
     await page.reload();
     await page.waitForSelector("#canvas");
     await page.setViewportSize({width:410,height:880});
-    await page.click("#next");
+    await page.click("#prev");
     await screenshot("mobile");
   } finally {
     await browser.close();

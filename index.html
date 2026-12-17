@@ -75,9 +75,11 @@
             <div class="grid grid-cols-2 pair" id="visibility">
               <label class="toggle"><input type="checkbox" data-key="showCameraLogo">相机标志</label>
               <label class="toggle"><input type="checkbox" data-key="showModel">相机型号</label>
-              <label class="toggle"><input type="checkbox" data-key="showLens">焦距 / 光圈</label>
+              <label class="toggle"><input type="checkbox" data-key="showFocal">焦距</label>
+              <label class="toggle"><input type="checkbox" data-key="showAperture">光圈</label>
               <label class="toggle"><input type="checkbox" data-key="showLensName">镜头型号</label>
-              <label class="toggle"><input type="checkbox" data-key="showExposure">快门 / ISO</label>
+              <label class="toggle"><input type="checkbox" data-key="showShutter">快门</label>
+              <label class="toggle"><input type="checkbox" data-key="showISO">ISO</label>
               <label class="toggle"><input type="checkbox" data-key="showDate">拍摄日期</label>
             </div>
             <div id="cameraLogo" class="fields"></div>
@@ -128,6 +130,7 @@
     <section class="desk grid" aria-label="照片预览">
       <header class="tools flex items-center">
         <div class="filename min-w-0"><div class="overline mono" id="previewType">PREVIEW</div><h2 class="truncate" id="name">相片预览</h2></div>
+        <span class="save-status mono" id="saveStatus" title="工程仅保存在本机浏览器">自动保存</span>
         <button class="icon mobileAdd" data-add title="导入照片" aria-label="导入照片"><i data-icon="ImagePlus"></i></button>
         <div class="zoom flex items-center">
           <button class="icon" id="zoomOut" title="缩小" aria-label="缩小"><i data-icon="Minus"></i></button>
@@ -149,6 +152,8 @@
         <button class="icon" id="prev" title="上一张" aria-label="上一张"><i data-icon="ChevronLeft"></i></button>
         <div id="thumbs" class="flex overflow-auto"></div>
         <button class="icon" id="next" title="下一张" aria-label="下一张"><i data-icon="ChevronRight"></i></button>
+        <button class="icon history-action" id="undo" title="撤销" aria-label="撤销" disabled><i data-icon="Undo2"></i></button>
+        <button class="icon history-action" id="redo" title="重做" aria-label="重做" disabled><i data-icon="Redo2"></i></button>
         <button class="icon" data-add title="添加照片" aria-label="添加照片"><i data-icon="Plus"></i></button>
         <button class="icon ml-auto" id="remove" title="移除当前照片" aria-label="移除当前照片"><i data-icon="Trash2"></i></button>
       </footer>
@@ -183,6 +188,7 @@
   <script src="modules/film-edge-art.js"></script>
   <script src="modules/film-edges.js"></script>
   <script src="modules/photos.js"></script>
+  <script src="modules/project-store.js"></script>
   <script src="modules/jpeg.js"></script>
   <script src="film.js"></script>
   <script src="modules/render.js"></script>

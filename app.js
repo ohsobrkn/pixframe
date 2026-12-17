@@ -7,6 +7,9 @@
   let {style:settings,film:emptyFilm} = splitSettings(Frame.defaults());
   let index = 0, zoom = 100, pan = {x:0,y:0};
   let importing = false, exporting = false, pending = 0, toastTimer, graphicTarget;
+  let historyBefore=null, historyTimer=0, autosaveTimer=0, restoringProject=false, saveUnavailable=false;
+  let projectWrite=Promise.resolve();
+  const undoStack=[], redoStack=[], knownPhotos=new Set(), decodedPhotos=[];
   const current = () => photos[index];
   // The editor shares the style, but the renderer and existing presets use flat settings.
   function splitSettings({format,stock,direction,title,filmBrand,filmVariant,filmCustom,...style}) {
@@ -19,9 +22,120 @@
     settings=style;
     Object.assign(filmOf(photo),film);
   }
+  const photoKeys=["manual","mode","variant","custom","turns","issue","film"];
+  function photoState(photo) {
+    return structuredClone(Object.fromEntries(photoKeys.filter(key=>key in photo).map(key=>[key,photo[key]])));
+  }
+  function snapshot() {
+    return {settings:structuredClone(settings),entries:photos.map(photo=>({photo,state:photoState(photo)})),index};
+  }
+  function snapshotKey(state) {
+    return JSON.stringify({settings:state.settings,photos:state.entries.map(({photo,state:values})=>[photo.id,values]),index:state.index});
+  }
+  function syncHistory() {
+    $("#undo").disabled=!undoStack.length;
+    $("#redo").disabled=!redoStack.length;
+  }
+  function collectUnusedPhotos() {
+    const retained=new Set(photos);
+    for (const state of [...undoStack,...redoStack,historyBefore].filter(Boolean)) {
+      for (const entry of state.entries) retained.add(entry.photo);
+    }
+    for (const photo of knownPhotos) {
+      if (retained.has(photo)) continue;
+      Photos.release(photo);
+      knownPhotos.delete(photo);
+    }
+  }
+  function commitHistory() {
+    clearTimeout(historyTimer);
+    historyTimer=0;
+    if (!historyBefore) return;
+    const before=historyBefore;
+    historyBefore=null;
+    if (snapshotKey(before)!==snapshotKey(snapshot())) {
+      undoStack.push(before);
+      if (undoStack.length>40) undoStack.shift();
+      redoStack.length=0;
+      syncHistory();
+    }
+    collectUnusedPhotos();
+  }
+  function beginEdit() {
+    if (restoringProject) return;
+    if (!historyBefore) historyBefore=snapshot();
+    clearTimeout(historyTimer);
+    historyTimer=setTimeout(commitHistory,360);
+  }
+  function restoreSnapshot(state) {
+    restoringProject=true;
+    settings=structuredClone(state.settings);
+    photos.splice(0,photos.length,...state.entries.map(({photo,state:values})=>{
+      for (const [key,value] of Object.entries(values)) photo[key]=structuredClone(value);
+      return photo;
+    }));
+    index=Math.max(0,Math.min(photos.length-1,state.index));
+    restoringProject=false;
+    collectUnusedPhotos();
+    renderThumbs();
+    selectPhoto(index);
+    syncHistory();
+  }
+  function undo() {
+    commitHistory();
+    if (!undoStack.length) return;
+    redoStack.push(snapshot());
+    restoreSnapshot(undoStack.pop());
+  }
+  function redo() {
+    commitHistory();
+    if (!redoStack.length) return;
+    undoStack.push(snapshot());
+    restoreSnapshot(redoStack.pop());
+  }
+  function projectData() {
+    return {
+      updatedAt:Date.now(),index,settings:structuredClone(settings),
+      photos:photos.map(photo=>({
+        id:photo.id,mediaId:photo.mediaId,thumbnail:photo.thumbnail,name:photo.name,demo:photo.demo,
+        width:photo.width,height:photo.height,
+        exif:photo.exif,...photoState(photo),file:photo.source || null
+      }))
+    };
+  }
+  async function writeProject() {
+    const data=projectData();
+    projectWrite=projectWrite.catch(()=>{}).then(()=>ProjectStore.save(data));
+    await projectWrite;
+    const date=new Date();
+    $("#saveStatus").textContent=`已保存 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    $("#saveStatus").title="工程与原始照片已保存在本机浏览器";
+  }
+  function scheduleAutosave() {
+    if (restoringProject) return;
+    clearTimeout(autosaveTimer);
+    $("#saveStatus").textContent="待保存";
+    autosaveTimer=setTimeout(async()=>{
+      $("#saveStatus").textContent="保存中…";
+      try {
+        await writeProject();
+        saveUnavailable=false;
+      } catch (e) {
+        console.error(e);
+        $("#saveStatus").textContent="未保存";
+        $("#saveStatus").title="浏览器不允许工程自动保存";
+        if (!saveUnavailable) toast("本机工程未能自动保存");
+        saveUnavailable=true;
+      }
+    },350);
+  }
   function appendPhotos(added) {
     for (const photo of added) {
+      photo.id ||= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      photo.mediaId ||= photo.source ? photo.id : "";
       photo.film={...emptyFilm};
+      Photos.thumbnail(photo);
+      knownPhotos.add(photo);
       photos.push(photo);
     }
   }
@@ -104,7 +218,7 @@
   function draw() {
     cancelAnimationFrame(pending);
     pending=requestAnimationFrame(()=>{
-      if (!current()) return;
+      if (!current()?.img) return;
       try {
         const s=settingsFor();
         Frame.render(canvas,current(),s,index,Math.min(3200,Math.max(1600,stage.clientHeight*2)));
@@ -116,7 +230,53 @@
       } catch (e) {canvas.hidden=true;toast(e.message);console.error(e)}
     });
   }
+  async function activatePhoto(photo) {
+    await Photos.activate(photo);
+    const previous=decodedPhotos.indexOf(photo);
+    if (previous>=0) decodedPhotos.splice(previous,1);
+    decodedPhotos.push(photo);
+    while (decodedPhotos.length>3) Photos.releaseImage(decodedPhotos.shift());
+  }
+  function syncThumbs() {
+    for (const el of $("#thumbs").children) pressed(el,Number(el.dataset.photoIndex)===index);
+  }
+  function updateThumbInfo(photo=current(),orderHint=-1) {
+    if (!photo) return;
+    const order=orderHint>=0?orderHint:photos.indexOf(photo);
+    const el=$("#thumbs").children[order];
+    if (!el) return;
+    const stock=Film.stock(photo.film?.stock || emptyFilm.stock);
+    const meta=Frame.activeMeta(photo);
+    const camera=[meta.brand || meta.make,meta.model].filter(Boolean).join(" ");
+    el.querySelector(".thumb-film").textContent=`${photo.film?.format || emptyFilm.format} · ${Film.caption(stock)}`;
+    el.querySelector(".thumb-camera").textContent=camera || "器材未填写";
+    el.title=[photo.name,photo.film?.format || emptyFilm.format,stock.name,camera].filter(Boolean).join(" · ");
+  }
+  function renderThumbs() {
+    const fragment=document.createDocumentFragment();
+    for (const photo of photos) {
+      const img=node("img",{src:photo.thumbnail || photo.url,alt:"",draggable:false});
+      img.ondragstart=e=>e.preventDefault();
+      img.style.transform=`rotate(${photo.turns*90}deg)`;
+      const stock=Film.stock(photo.film?.stock || emptyFilm.stock).name;
+      const meta=node("span",{className:"thumb-meta"},
+        node("span",{className:"thumb-name",textContent:photo.name}),
+        node("span",{className:"thumb-film",textContent:`${photo.film?.format || emptyFilm.format} · ${Film.caption(Film.stock(photo.film?.stock || emptyFilm.stock))}`}),
+        node("span",{className:"thumb-camera",textContent:[Frame.activeMeta(photo).brand || Frame.activeMeta(photo).make,Frame.activeMeta(photo).model].filter(Boolean).join(" ") || "器材未填写"}));
+      const order=fragment.childElementCount;
+      const el=button(`${photo.name} · ${photo.film?.format || emptyFilm.format} · ${stock}`,
+        node("span",{className:"thumb-content"},img,meta),
+        ()=>selectPhoto(order),"thumb");
+      el.dataset.photoId=photo.id;
+      el.dataset.photoIndex=order;
+      fragment.append(el);
+    }
+    $("#thumbs").replaceChildren(fragment);
+    photos.forEach((photo,order)=>updateThumbInfo(photo,order));
+    syncThumbs();
+  }
   function selectPhoto(i) {
+    const previous=current();
     index=Math.max(0,Math.min(photos.length-1,i));
     const photo=current();
     $("#name").textContent=photo?.name || "未导入照片";
@@ -129,19 +289,21 @@
     show("#empty",!photo);
     show("#dimensions",photo);
     canvas.hidden=!photo;
-    const thumbs=photos.map((p,n)=>{
-      const img=node("img",{src:p.url,alt:"",draggable:false});
-      img.style.transform=`rotate(${p.turns*90}deg)`;
-      const el=button(p.name,img,()=>selectPhoto(n),"thumb");
-      pressed(el,n===index);
-      return el;
-    });
-    $("#thumbs").replaceChildren(...thumbs);
-    thumbs[index]?.scrollIntoView({block:"nearest",inline:"nearest"});
+    syncThumbs();
+    $("#thumbs").querySelector(`[data-photo-id="${photo?.id}"]`)?.scrollIntoView({block:"nearest",inline:"nearest"});
     zoom=100;
     pan={x:0,y:0};
-    refresh();
+    refresh(false);
+    scheduleAutosave();
+    if (previous && previous!==photo && !decodedPhotos.includes(previous)) Photos.releaseImage(previous);
+    if (!photo) return;
+    const selected=photo;
+    const version=++selectionVersion;
+    activatePhoto(photo).then(()=>{
+      if (version===selectionVersion && current()===selected) draw();
+    }).catch(e=>{toast("照片无法载入："+e.message);console.error(e)});
   }
+  let selectionVersion=0;
   async function addFiles(list) {
     if (importing || dialog.open || !list.length) return;
     importing=true;
@@ -149,22 +311,35 @@
     const added=[];
     const pick=$(".add");
     pick.disabled=true;
-    for (const [i,file] of files.entries()) {
-      pick.textContent=`导入中 ${i+1} / ${files.length}`;
-      try {added.push(await Photos.open(file))}
-      catch (e) {console.warn(file.name,e.message)}
-    }
+    let next=0,completed=0;
+    const worker=async()=>{
+      while (next<files.length) {
+        const i=next++,file=files[i];
+        try {
+          const photo=await Photos.open(file);
+          Photos.thumbnail(photo);
+          Photos.releaseImage(photo);
+          added[i]=photo;
+        } catch (e) {console.warn(file.name,e.message)}
+        completed++;
+        pick.textContent=`导入中 ${completed} / ${files.length}`;
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(2,files.length)},worker));
+    const valid=added.filter(Boolean);
     pick.replaceChildren(icon("ImagePlus"),"导入照片");
     pick.disabled=false;
     importing=false;
-    if (added.length) {
+    if (valid.length) {
+      beginEdit();
       if (photos[0]?.demo) photos.length=0;
       const start=photos.length;
-      appendPhotos(added);
+      appendPhotos(valid);
+      renderThumbs();
       selectPhoto(start);
       if (current().mode==="manual" && !current().demo) $("#stepBottom").open=true;
     }
-    if (added.length<files.length) toast(`${files.length-added.length} 张照片无法读取`);
+    if (valid.length<files.length) toast(`${files.length-valid.length} 张照片无法读取`);
   }
   function templateSettings(id,s) {
     return {...s,template:id,margin:id==="strip"?0:100,padding:0,line:0,radius:0,shadow:0};
@@ -174,6 +349,7 @@
       const thumb=node("canvas");
       const el=button(label,node("span",{className:"sample"},thumb),()=>{
         if (settings.template===id) return;
+        beginEdit();
         settings=templateSettings(id,settings);
         magnify(100);
         refresh();
@@ -220,9 +396,10 @@
         if (f.type==="number" && !/^\d+$/.test(el.value)) return;
         if (f.type==="text" && !FilmEdges.validLabel(el.value)) return;
         const value=isCheck?el.checked:f.type==="number"?Number(el.value):el.value;
+        beginEdit();
         const state=settings.tuning[item.id] ||= {};
         state[f.key]=value;
-        updateChips();draw();
+        updateChips();draw();scheduleAutosave();
       };
       el.onchange=()=>{
         if (f.type==="text" && !FilmEdges.validLabel(el.value)) toast("该字形库不包含输入的字符，已保留原值");
@@ -238,6 +415,7 @@
     return photo.manual;
   }
   let savedLogos=load("logos",[]);
+  const pickerCache=new WeakMap();
   // The former generated mark used a different brand key than the image folder.
   for (const entry of savedLogos) if (entry.brand==="HARMAN") entry.brand="Harman";
   function currentBrand(top) {
@@ -255,64 +433,89 @@
     const version=top?film.filmVariant:photo.variant;
     const custom=top?film.filmCustom:photo.custom;
     const list=Photos.logos[brand] || [];
-    const select=node("select",{id:top?"filmBrand":"cameraBrand"});
-    select.setAttribute("aria-label",top?"胶片厂商":"相机厂商");
-    if (top) select.add(new Option(`跟随胶卷 · ${auto}`,"auto"));
-    else select.add(new Option(Frame.activeMeta(photo).make && !brand ? Frame.activeMeta(photo).make : "未指定厂商",""));
-    for (const name of Object.keys(Photos.logos)) select.add(new Option(name,name));
-    if (brand && !list.length && (!top || film.filmBrand!=="auto")) select.add(new Option(brand,brand));
-    select.value=top?film.filmBrand:brand;
-    select.onchange=()=>{
-      if (top) Object.assign(film,{filmBrand:select.value,filmVariant:"",filmCustom:""});
-      else {
-        const meta=editMode(photo);
-        meta.brand=select.value;
-        meta.make="";
-        photo.variant=photo.custom="";
-      }
-      refresh();
-    };
-    const seek=node("a",{href:`https://seeklogo.com/free-vector-logos/${encodeURIComponent((brand||"camera").toLowerCase())}`,
-      title:"在 Seeklogo 查找标志",target:"_blank",rel:"noopener noreferrer",className:"icon"},icon("ExternalLink"));
-    const upload=button("导入自定义标志",icon("Upload"),()=>chooseGraphic(top?"film":"camera"));
-    const header=node("div",{className:"flex pair items-center"},select,upload,seek);
-    const variants=node("div",{className:"variants flex"});
-    const active=list.some(o=>o.id===version)?version:list[0]?.id;
-    for (const item of list) {
-      const b=button(`${brand} · ${item.name} (${item.id})`,node("img",{alt:"",src:item.url}),()=>{
-        if (top) {film.filmVariant=item.id;film.filmCustom=""}
-        else {photo.variant=item.id;photo.custom=""}
-        logoPicker(top);draw();
-      },"variant");
-      if (item.variant==="shotWhite") b.classList.add("white-logo");
-      pressed(b,!custom && active===item.id);
-      variants.append(b);
-    }
     const own=savedLogos.filter(entry=>entry.brand===brand);
     if (custom && !own.some(entry=>entry.url===custom)) own.push({url:custom,name:"自定义"});
-    for (const entry of own) {
-      const b=button(entry.name,node("img",{src:entry.url,alt:""}),async()=>{
-        const url=entry.url===custom?"":entry.url;
-        if (url) await Photos.register(url);
-        if (top) film.filmCustom=url; else photo.custom=url;
-        logoPicker(top);draw();
-      },"variant");
-      pressed(b,custom===entry.url);
-      variants.append(b);
-    }
-    group.replaceChildren(header);
-    if (variants.childElementCount) group.append(variants);
-    if (own.some(entry=>entry.url===custom && savedLogos.includes(entry))) {
+    const signature=JSON.stringify([brand,list.map(item=>[item.id,item.url]),own.map(entry=>[entry.url,entry.name])]);
+    let cached=pickerCache.get(group);
+    if (!cached || cached.signature!==signature) {
+      const select=node("select",{id:top?"filmBrand":"cameraBrand"});
+      select.setAttribute("aria-label",top?"胶片厂商":"相机厂商");
+      if (top) select.add(new Option(`跟随胶卷 · ${auto}`,"auto"));
+      else select.add(new Option(Frame.activeMeta(photo).make && !brand ? Frame.activeMeta(photo).make : "未指定厂商",""));
+      for (const name of Object.keys(Photos.logos)) select.add(new Option(name,name));
+      if (brand && !list.length && (!top || film.filmBrand!=="auto")) select.add(new Option(brand,brand));
+      select.onchange=()=>{
+        beginEdit();
+        const selected=current(), selectedFilm=filmOf(selected);
+        if (top) Object.assign(selectedFilm,{filmBrand:select.value,filmVariant:"",filmCustom:""});
+        else {
+          const meta=editMode(selected);
+          meta.brand=select.value;
+          meta.make="";
+          selected.variant=selected.custom="";
+        }
+        refresh();
+      };
+      const seek=node("a",{href:`https://seeklogo.com/free-vector-logos/${encodeURIComponent((brand||"camera").toLowerCase())}`,
+        title:"在 Seeklogo 查找标志",target:"_blank",rel:"noopener noreferrer",className:"icon"},icon("ExternalLink"));
+      const upload=button("导入自定义标志",icon("Upload"),()=>chooseGraphic(top?"film":"camera"));
+      const header=node("div",{className:"flex pair items-center"},select,upload,seek);
+      const variants=node("div",{className:"variants flex"});
+      for (const item of list) {
+        const img=node("img",{alt:"",src:item.url,draggable:false});
+        img.ondragstart=e=>e.preventDefault();
+        const b=button(`${brand} · ${item.name} (${item.id})`,img,()=>{
+          beginEdit();
+          const selected=current(), selectedFilm=filmOf(selected);
+          if (top) {selectedFilm.filmVariant=item.id;selectedFilm.filmCustom=""}
+          else {selected.variant=item.id;selected.custom=""}
+          logoPicker(top);draw();scheduleAutosave();
+        },"variant");
+        b.dataset.logoId=item.id;
+        if (item.variant==="shotWhite") b.classList.add("white-logo");
+        variants.append(b);
+      }
+      for (const entry of own) {
+        const img=node("img",{src:entry.url,alt:"",draggable:false});
+        img.ondragstart=e=>e.preventDefault();
+        const b=button(entry.name,img,async()=>{
+          const selected=current(), selectedFilm=filmOf(selected);
+          const oldCustom=top?selectedFilm.filmCustom:selected.custom;
+          const url=entry.url===oldCustom?"":entry.url;
+          if (url) await Photos.register(url);
+          if (current()!==selected) return;
+          beginEdit();
+          if (top) selectedFilm.filmCustom=url; else selected.custom=url;
+          logoPicker(top);draw();scheduleAutosave();
+        },"variant");
+        b.dataset.customUrl=entry.url;
+        variants.append(b);
+      }
       const del=button("删除当前自定义标志",icon("Trash2"),()=>{
-        const next=savedLogos.filter(entry=>entry.brand!==brand || entry.url!==custom);
+        const selected=current(), selectedFilm=filmOf(selected);
+        const url=top?selectedFilm.filmCustom:selected.custom;
+        const selectedBrand=currentBrand(top);
+        const next=savedLogos.filter(entry=>entry.brand!==selectedBrand || entry.url!==url);
         if (!store("logos",next)) return;
+        beginEdit();
         savedLogos=next;
-        if (top) film.filmCustom=""; else photo.custom="";
+        if (top) selectedFilm.filmCustom=""; else selected.custom="";
         refresh();
       },"subtle");
       del.append("删除自定义标志");
-      group.append(del);
+      const ownSaved=own.some(entry=>savedLogos.includes(entry));
+      group.replaceChildren(header);
+      if (variants.childElementCount) group.append(variants);
+      if (ownSaved) group.append(del);
+      cached={signature,select,variants,del,ownSaved};
+      pickerCache.set(group,cached);
     }
+    cached.select.value=top?film.filmBrand:brand;
+    const active=list.some(item=>item.id===version)?version:list[0]?.id;
+    for (const item of cached.variants.children) {
+      pressed(item,item.dataset.customUrl ? custom===item.dataset.customUrl : !custom && active===item.dataset.logoId);
+    }
+    if (cached.del) cached.del.hidden=!cached.ownSaved || !own.some(entry=>entry.url===custom && savedLogos.includes(entry));
   }
   function chooseGraphic(target) {
     graphicTarget=target;
@@ -324,6 +527,7 @@
     try {
       const url=await Photos.fileData(file);
       await Photos.register(url);
+      beginEdit();
       if (dest==="camera" && photo) photo.custom=url;
       if (dest==="film") filmOf(photo).filmCustom=url;
       if (dest==="background") {settings.customBg=url;settings.background="image"}
@@ -346,9 +550,10 @@
       const el=node("input",{type:"text",maxLength:85,value:m[key]});
       el.dataset.meta=key;
       el.oninput=()=>{
+        beginEdit();
         editMode(photo)[key]=el.value;
         syncSegments();
-        updateChips();draw();
+        updateThumbInfo(photo);updateChips();draw();scheduleAutosave();
       };
       return node("label",{className:["model","lens","date"].includes(key)?"wide":""},label,el);
     }));
@@ -381,10 +586,10 @@
     show("#topSizing",s.showStock || s.showFilmLogo);
     $('[data-key="topLogoSize"]').parentElement.hidden=!s.showFilmLogo;
     $('[data-key="topTextSize"]').parentElement.hidden=!s.showStock;
-    $('[data-key="bottomLogoSize"]').parentElement.hidden=!s.showCameraLogo || !(archive || s.template==="exif");
+    $('[data-key="bottomLogoSize"]').parentElement.hidden=!s.showCameraLogo || !(archive || ["exif","palette"].includes(s.template));
     $('[data-key="bottomY"]').parentElement.hidden=!archive;
-    show("#cameraLogo",s.showCameraLogo && (archive || s.template==="exif"));
-    $('[data-key="showCameraLogo"]').parentElement.hidden=!(archive || s.template==="exif");
+    show("#cameraLogo",s.showCameraLogo && (archive || ["exif","palette"].includes(s.template)));
+    $('[data-key="showCameraLogo"]').parentElement.hidden=!(archive || ["exif","palette"].includes(s.template));
     $('[data-key="showDate"]').parentElement.hidden=s.template==="instant";
     show("#holeToggle",s.format==="135");
     show("#edgeOptions",s.edges);
@@ -398,7 +603,7 @@
     all(".step:not([hidden]) > summary > b").forEach((el,i)=>el.textContent=pad(i+1));
     all("[data-color]").forEach(el=>pressed(el,s.paper===el.dataset.color));
   }
-  function refresh() {
+  function refresh(redraw=true) {
     const s=settingsFor();
     all("[data-template]").forEach(el=>pressed(el,el.dataset.template===settings.template));
     for (const el of all("[data-key]")) {
@@ -410,9 +615,11 @@
     $('[data-key="title"]').placeholder=Film.caption(Film.stock(s.stock));
     tuningFields();
     photoFields();
+    updateThumbInfo();
     logoPicker(true);logoPicker(false);
     syncSegments();visibleFields();updateChips();
-    draw();
+    if (redraw) draw();
+    scheduleAutosave();
   }
   function outputValue(el) {
     const out=el.parentElement.querySelector("output");
@@ -435,6 +642,7 @@
       chooseGraphic("background");
       return;
     }
+    beginEdit();
     const film=filmOf(), target=Object.hasOwn(film,key)?film:settings;
     target[key]=el.type==="checkbox"?el.checked:el.type==="range"?Number(el.value):el.value;
     if (el.type==="range") outputValue(el);
@@ -445,7 +653,7 @@
       return;
     }
     if (key==="font") loadFont(el.value).then(draw).catch(()=>toast("字体加载失败"));
-    visibleFields();updateChips();draw();
+    visibleFields();updateChips();draw();scheduleAutosave();
   }
 
   let presets=load("presets",[]);
@@ -465,6 +673,10 @@
             delete saved[key];
           }
           const next={...Frame.defaults(),...saved};
+          if (!Object.hasOwn(saved,"showFocal")) next.showFocal=saved.showLens ?? true;
+          if (!Object.hasOwn(saved,"showAperture")) next.showAperture=saved.showLens ?? true;
+          if (!Object.hasOwn(saved,"showShutter")) next.showShutter=saved.showExposure ?? false;
+          if (!Object.hasOwn(saved,"showISO")) next.showISO=saved.showExposure ?? false;
           await Promise.all([next.customBg,next.filmCustom].filter(Boolean).map(Photos.register));
           await loadFont(next.font);
           applySettings(next,photo);
@@ -523,7 +735,7 @@
     $("#writeExif").checked=false;
     $("#selected").replaceChildren(...photos.map((photo,n)=>{
       const check=node("input",{type:"checkbox",value:n,checked:n===index});
-      return node("label",{title:photo.name},node("img",{src:photo.url,alt:photo.name}),check);
+      return node("label",{title:photo.name},node("img",{src:photo.thumbnail || photo.url,alt:photo.name}),check);
     }));
     $("#format").disabled=settings.background==="transparent";
     if ($("#format").disabled) $("#format").value="png";
@@ -550,6 +762,7 @@
       await document.fonts.ready;
       for (const [i,n] of chosen.entries()) {
         const photo=photos[n];
+        await activatePhoto(photo);
         const label=`正在导出 ${i+1} / ${chosen.length}`;
         $("#go").textContent=label;
         await new Promise(r=>requestAnimationFrame(r));
@@ -584,6 +797,38 @@
     $("#focus").title=on?"退出观片台":"观片台";
     pressed($("#focus"),on);
   }
+  async function restoreProject() {
+    const saved=await ProjectStore.load();
+    if (!saved) return false;
+    restoringProject=true;
+    const restored=[];
+    for (const entry of saved.photos) {
+      const file=entry.demo ? null : await ProjectStore.getMedia(entry.mediaId);
+      if (!entry.demo && !file) throw new Error(`找不到已保存的照片：${entry.name}`);
+      const photo=Photos.restore(file,entry);
+      if (!photo.width || !photo.height) {
+        await Photos.activate(photo);
+        Photos.releaseImage(photo);
+      }
+      knownPhotos.add(photo);
+      restored.push(photo);
+    }
+    for (const photo of photos) Photos.release(photo);
+    photos.splice(0,photos.length,...restored);
+    decodedPhotos.length=0;
+    settings={...Frame.defaults(),...saved.settings};
+    if (!Object.hasOwn(saved.settings,"showFocal")) settings.showFocal=saved.settings.showLens ?? true;
+    if (!Object.hasOwn(saved.settings,"showAperture")) settings.showAperture=saved.settings.showLens ?? true;
+    if (!Object.hasOwn(saved.settings,"showShutter")) settings.showShutter=saved.settings.showExposure ?? false;
+    if (!Object.hasOwn(saved.settings,"showISO")) settings.showISO=saved.settings.showExposure ?? false;
+    index=Math.max(0,Math.min(restored.length-1,saved.index || 0));
+    const custom=[settings.customBg,...restored.flatMap(photo=>[photo.custom,photo.film?.filmCustom])].filter(Boolean);
+    await Promise.all([...new Set(custom)].map(Photos.register));
+    restoringProject=false;
+    $("#saveStatus").textContent="已恢复工程";
+    $("#saveStatus").title="工程从本机浏览器恢复";
+    return true;
+  }
   function events() {
     $("#theme").onclick=()=>{
       const light=document.documentElement.dataset.theme!=="light";
@@ -599,23 +844,32 @@
     };
     $("#pickBg").onclick=()=>chooseGraphic("background");
     document.ondragover=e=>{
+      if (!e.dataTransfer.types.includes("Files") || e.target.closest?.(".variants")) return;
       e.preventDefault();
-      if (!dialog.open && e.dataTransfer.types.includes("Files")) stage.classList.add("dropping");
+      if (!dialog.open && stage.contains(e.target)) stage.classList.add("dropping");
     };
     document.ondragleave=e=>{if (!e.relatedTarget) stage.classList.remove("dropping")};
     document.ondrop=e=>{
-      e.preventDefault();stage.classList.remove("dropping");
-      addFiles(e.dataTransfer.files);
+      if (e.target.closest?.(".variants")) return;
+      if (e.dataTransfer.files.length) e.preventDefault();
+      if (stage.contains(e.target) && e.dataTransfer.files.length) {
+        addFiles(e.dataTransfer.files);
+      }
+      stage.classList.remove("dropping");
     };
     $("#prev").onclick=()=>selectPhoto(index-1);
     $("#next").onclick=()=>selectPhoto(index+1);
     $("#remove").onclick=()=>{
-      Photos.release(photos.splice(index,1)[0]);
+      beginEdit();
+      photos.splice(index,1);
+      renderThumbs();
       if (!photos.length) focusMode(false);
       selectPhoto(index);
     };
     $("#rotate").onclick=()=>{
+      beginEdit();
       current().turns=(current().turns+1)%4;
+      renderThumbs();
       selectPhoto(index);
     };
     $("#focus").onclick=()=>focusMode(!document.body.classList.contains("focus"));
@@ -641,7 +895,13 @@
     stage.onlostpointercapture=()=>drag=null;
     new ResizeObserver(fit).observe(stage);
     document.onkeydown=e=>{
-      if (dialog.open || e.target.matches("input,select,textarea")) return;
+      if (dialog.open) return;
+      if (e.target.matches("input,select,textarea")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="z") {
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+        return;
+      }
       if (e.key==="Escape") focusMode(false);
       if (e.key==="ArrowLeft" && index>0) selectPhoto(index-1);
       if (e.key==="ArrowRight" && index<photos.length-1) selectPhoto(index+1);
@@ -650,20 +910,24 @@
     all("[data-segment] button").forEach(b=>b.onclick=()=>{
       const key=b.parentElement.dataset.segment, value=b.dataset.value;
       if (key==="scope") {scope=value;exportState();return}
+      beginEdit();
       if (key==="mode") current().mode=value;
       else filmOf()[key]=value;
       refresh();
     });
     $("#resetStock").onclick=()=>{
+      beginEdit();
       delete settings.tuning[filmOf().stock];
       settings.arrow="auto";
       refresh();
     };
     $("#reset").onclick=()=>{
+      beginEdit();
       applySettings(Frame.defaults());magnify(100);refresh();
       toast("已重置边框，保留照片和器材信息");
     };
     $("#applyAll").onclick=()=>{
+      beginEdit();
       const from=current(), meta=Frame.activeMeta(from);
       for (const p of photos) {
         if (p===from) continue;
@@ -671,8 +935,11 @@
         for (const key of ["make","brand","model","lens","focal","aperture"]) copy[key]=meta[key];
         Object.assign(p,{mode:"manual",manual:copy,variant:from.variant,custom:from.custom});
       }
+      refresh();
       toast("已同步器材，保留每张的快门、ISO 和日期");
     };
+    $("#undo").onclick=undo;
+    $("#redo").onclick=redo;
     $("#presetForm").onsubmit=savePreset;
     $("#export").onclick=exportDialog;
     $("#exportForm").onsubmit=exportFiles;
@@ -681,6 +948,10 @@
     $("#cancel").onclick=()=>dialog.close();
     dialog.oncancel=e=>{if (exporting) e.preventDefault()};
     dialog.onclose=draw;
+    window.addEventListener("pagehide",()=>{
+      clearTimeout(autosaveTimer);
+      writeProject().catch(e=>console.warn("工程离开页面前保存失败",e));
+    });
   }
   async function init() {
     all("[data-icon]").forEach(el=>el.replaceWith(icon(el.dataset.icon)));
@@ -702,7 +973,7 @@
     sliders("#paperSizing",[["blur","虚化",0,90],["margin","留白",0,220,"%"],["padding","内衬",0,160],
       ["line","描边",0,80],["radius","圆角",0,320],["shadow","阴影",0,100]]);
     for (const color of ["#ffffff","#f5f0e8","#161616","#b9ccc9","#e8bcc4","#e2ad54"]) {
-      const b=button(color,icon("Check"),()=>{settings.paper=color;refresh()},"swatch");
+      const b=button(color,icon("Check"),()=>{beginEdit();settings.paper=color;refresh()},"swatch");
       b.dataset.color=color;
       b.style.backgroundColor=color;
       $("#swatches").append(b);
@@ -713,8 +984,15 @@
     $("#swatches").append(paper);
     styles(a);
     listPresets();
-    selectPhoto(0);
     events();
+    try { await restoreProject() }
+    catch (e) {
+      restoringProject=false;
+      console.error(e);
+      toast("上次工程未能完整恢复，仍保留示例照片");
+    }
+    renderThumbs();
+    selectPhoto(index);
   }
   init().catch(e=>{console.error(e);toast("初始化失败："+e.message)});
 })();

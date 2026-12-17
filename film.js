@@ -16,15 +16,16 @@
   }
   // Coordinates in 0.01 mm match the measured edge glyphs.
   function geometry(photo, settings) {
-    let width = photo.img.naturalWidth, height = photo.img.naturalHeight;
+    let width = photo.width || photo.img?.naturalWidth || 1;
+    let height = photo.height || photo.img?.naturalHeight || 1;
     if (photo.turns % 2) [width, height] = [height, width];
     const vertical = settings.direction === "auto" ? height > width : settings.direction === "vertical";
     const aspect = vertical ? height / width : width / height;
     const medium = settings.format === "120";
     const slotH = medium ? 5600 : 2400;
     const slotW = slotH * (settings.crop === "full" ? aspect : medium ? 1 : 1.5);
-    const pad = medium ? 60 : 100;
-    const band = medium ? 260 : 550;
+    const pad = medium ? 60 : 50;
+    const band = medium ? 260 : 400;
     const long = slotW + 2 * pad, cross = slotH + 2 * band;
     return {width, height, vertical, medium, slotH, slotW, pad, band, long, cross,
       w:vertical ? cross : long, h:vertical ? long : cross};

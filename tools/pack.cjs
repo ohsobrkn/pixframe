@@ -6,7 +6,7 @@ require("./sync-logos.cjs")();
 const lucide = require("lucide");
 const names = `Film Sun Moon ImagePlus Plus Minus Download RotateCcw RotateCw
   Trash2 ChevronDown ChevronRight ChevronLeft X Check Upload BookmarkPlus
-  Expand Shrink ExternalLink Copy`.split(/\s+/);
+  Expand Shrink ExternalLink Copy Undo2 Redo2`.split(/\s+/);
 const icons = Object.fromEntries(names.map(name => {
   if (!lucide[name]) throw Error(name);
   return [name, lucide[name]];

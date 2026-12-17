@@ -10,8 +10,9 @@
     tint:"#bed2dd", customBg:"", shadow:0, radius:0, padding:0, line:0, lineColor:"#161616",
     stock:"sim-5207", format:"135", direction:"auto", crop:"full", edges:true, holes:true, arrow:"auto",
     tuning:{}, increment:false, title:"", filmBrand:"auto", filmVariant:"", filmCustom:"",
-    showStock:true, showFilmLogo:true, showModel:true, showCameraLogo:true, showLens:true, showLensName:false,
-    showExposure:false, showDate:false, topLogoSize:100, topTextSize:100, bottomLogoSize:100, bottomTextSize:100,
+    showStock:true, showFilmLogo:true, showModel:true, showCameraLogo:true, showFocal:true, showAperture:true,
+    showShutter:false, showISO:false, showLensName:false, showDate:false,
+    topLogoSize:100, topTextSize:100, bottomLogoSize:100, bottomTextSize:100,
     caption:"", font:"Mont",
     topY:0, bottomY:0, ink:"auto"
   });
@@ -25,15 +26,20 @@
     const filmLogo = s.showFilmLogo && Photos.resolveLogo(brand,s.filmVariant,s.filmCustom);
     const camLogo = s.showCameraLogo && Photos.resolveLogo(m.brand,photo.variant,photo.custom);
     const camName = joinInfo([s.showCameraLogo && !camLogo && (m.brand || m.make), s.showModel && m.model], " ");
-    const params = joinInfo([s.showLens && m.focal, s.showLens && m.aperture,
-      s.showExposure && m.shutter, s.showExposure && m.iso], " ");
+    const showFocal = s.showFocal ?? s.showLens ?? true;
+    const showAperture = s.showAperture ?? s.showLens ?? true;
+    const showShutter = s.showShutter ?? s.showExposure ?? false;
+    const showISO = s.showISO ?? s.showExposure ?? false;
+    const params = joinInfo([showFocal && m.focal, showAperture && m.aperture,
+      showShutter && m.shutter, showISO && m.iso], " ");
     const specs = joinInfo([s.showLensName && m.lens, params]);
     return {header, filmLogo, filmName: s.showFilmLogo && !filmLogo ? brand : "", camLogo, camName, specs,
       details:joinInfo([camName,specs,s.showDate && m.date])};
   }
   function archiveRows(text,s) {
     const film=s.topLogoSize/100, camera=s.bottomLogoSize/100;
-    const a=textScale*s.topTextSize/100, b=textScale*s.bottomTextSize/100;
+    const scale=textScale(s.template);
+    const a=scale*s.topTextSize/100, b=scale*s.bottomTextSize/100;
     const stock=measureLogo(text.filmLogo,film), body=measureLogo(text.camLogo,camera);
     const stockH=stock?.h || (text.filmName ? 114*film : 0);
     const headerH=text.header ? 79*a : 0;
@@ -52,14 +58,18 @@
     const ratio = s.ratio === "source" ? g.width / g.height : ratios[s.ratio];
     // Keep space for the image when a panoramic paper ratio is selected.
     const base = ratio ? Math.min(1,1/ratio) : 1;
-    const margin = (film ? 243 : 240) * base;
+    const margin = (film ? 64 : 80) * base;
     const border = (s.padding + s.line) * base;
     const rows = archive ? archiveRows(text,s) : null;
     const topScale = archive ? Math.max(rows.stockH ? s.topLogoSize : 0, rows.headerH ? s.topTextSize : 0)/100 : 0;
     const bottomScale = archive ? Math.max(rows.bodyH ? s.bottomLogoSize : 0, text.details || s.caption ? s.bottomTextSize : 0)/100 : 0;
-    const footer = (({instant:650,exif:500,palette:480})[s.template] || 0) * base;
-    const top = Math.max(506 * topScale * base, margin);
-    const bottom = Math.max((s.caption ? 620 : 506) * bottomScale * base, margin + footer);
+    const footer = (({instant:360,exif:320,palette:430})[s.template] || 0) * base;
+    const top = archive
+      ? Math.max((rows.topH+54*topScale)*base,230*topScale*base,margin)
+      : margin;
+    const bottom = archive
+      ? Math.max((rows.bottomH+54*bottomScale)*base,230*bottomScale*base,margin+footer)
+      : margin+footer;
     const tightTop = archive ? (rows.topH + 40*topScale)*base : 0;
     const tightBottom = archive ? (rows.bottomH + 40*bottomScale)*base : footer;
     const sourceW = film ? g.w : g.width, sourceH = film ? g.h : g.height;
@@ -166,13 +176,14 @@
   }
   // Old Kodak red wordmark at 80%: 120 high with a 1387:355 visible aspect.
   const logoArea = 120 * 120 * 1387 / 355;
-  const textScale = 0.6;
-  function measureLogo(img,scale,bar=false) {
+  const textScale = template => template==="archive" ? .78 :
+    ["instant","exif","palette"].includes(template) ? .9 : .6;
+  function measureLogo(img,scale,bar=false,maxHeight=280*scale) {
     if (!img) return null;
     const {bounds,tint}=Photos.logoStyle(img);
     const [,,sw,sh]=bounds;
     // Equal visible bounding areas, limited only by the space around the mark.
-    const r=Math.min(scale*Math.sqrt(logoArea/(sw*sh)), (bar?1000:3400)/sw, 280*scale/sh);
+    const r=Math.min(scale*Math.sqrt(logoArea/(sw*sh)), (bar?1000:3400)/sw, maxHeight/sh);
     return {img,bounds,tint,w:sw*r,h:sh*r};
   }
   function logo(c,mark,x,y,white) {
@@ -199,7 +210,8 @@
     c.translate(center,0);
     c.scale(base,base);
     c.translate(-center,0);
-    const a=textScale*s.topTextSize/100, b=textScale*s.bottomTextSize/100;
+    const scale=textScale(s.template);
+    const a=scale*s.topTextSize/100, b=scale*s.bottomTextSize/100;
     if (l.archive) {
       const {stock,body,stockH,headerH,afterStock,bodyH,detailsH,captionH,afterLogo,afterDetails,topH,bottomH}=l.rows;
       const ty = top/2 + ((top-topH)/2 - 12*l.topScale)*s.topY/100;
@@ -214,24 +226,25 @@
       line(c,t.details,center-3*b,textY+detailsH/2,79*b,7.5*b,3550,sub,s.font);
       line(c,s.caption,center,textY+detailsH+afterDetails+captionH/2,66*b,3*b,3500,sub,s.font);
     } else if (s.template === "instant") {
-      line(c,s.caption || t.camName || t.header,center,bottom+246,124*b,6*b,3460,ink,s.font);
-      line(c,t.specs,center,bottom+425,68*b,5*b,3360,sub,s.font);
+      line(c,s.caption || t.camName || t.header,center,bottom+134,124*b,6*b,3460,ink,s.font);
+      line(c,t.specs,center,bottom+258,68*b,5*b,3360,sub,s.font);
     } else if (s.template === "palette") {
       const colors = palette(l.photo);
+      if (t.camLogo) logo(c,measureLogo(t.camLogo,s.bottomLogoSize/100,false,108*s.bottomLogoSize/100),center,bottom+70,white);
       colors.forEach((color,i)=>{
         c.fillStyle=color;
-        c.fillRect(center-1110+i*375,bottom+98,345,150);
+        c.fillRect(center-1110+i*375,bottom+186,345,118);
       });
-      line(c,s.caption||t.details,center,bottom+365,67*b,3*b,3500,ink,s.font);
+      line(c,s.caption||t.details,center,bottom+374,67*b,3*b,3500,ink,s.font);
     } else if (s.template === "exif") {
       const x = t.camLogo?2480:center;
       if (t.camLogo) {
-        logo(c,measureLogo(t.camLogo,s.bottomLogoSize/100,true),720,bottom+244,white);
+        logo(c,measureLogo(t.camLogo,s.bottomLogoSize/100,true),720,bottom+152,white);
         c.fillStyle = sub;
-        c.fillRect(1260,bottom+130,4,222);
+        c.fillRect(1260,bottom+70,4,166);
       }
-      line(c,t.camName || s.caption,x,bottom+170,106*b,3*b,2240,ink,s.font);
-      line(c,joinInfo([t.specs,s.showDate && activeMeta(l.photo).date]),x,bottom+314,74*b,2*b,2220,sub,s.font);
+      line(c,t.camName || s.caption,x,bottom+104,106*b,3*b,2240,ink,s.font);
+      line(c,joinInfo([t.specs,s.showDate && activeMeta(l.photo).date]),x,bottom+222,74*b,2*b,2220,sub,s.font);
     }
   }
   function render(canvas,photo,s,index=0,edge=2000,tile=null) {
